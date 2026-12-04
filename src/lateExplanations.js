@@ -3,6 +3,13 @@
 const { db } = require('./db');
 const { now } = require('./time');
 
+const fullDaysBetween = db.prepare(
+  `SELECT o.user_id, o.day FROM attendance_day_overrides o
+   WHERE o.full_day=1 AND o.day BETWEEN ? AND ?
+   AND NOT EXISTS (SELECT 1 FROM leaves l WHERE l.user_id=o.user_id AND l.status='APPROVED'
+     AND l.start_date<=o.day AND l.end_date>=o.day)`,
+);
+
 const setLateNormalOverride = db.prepare(`
   INSERT INTO attendance_day_overrides (user_id, day, ignore_late, updated_by, updated_ts)
   VALUES (?, ?, ?, ?, ?)
@@ -40,4 +47,10 @@ function approveLateExplanation(userId, day, adminId) {
   return result.changes === 1;
 }
 
-module.exports = { setLateNormalOverride, resolveLateExplanation, approveLateExplanation, markFullDay };
+module.exports = {
+  fullDaysBetween,
+  setLateNormalOverride,
+  resolveLateExplanation,
+  approveLateExplanation,
+  markFullDay,
+};

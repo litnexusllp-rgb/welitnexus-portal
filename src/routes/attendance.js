@@ -3,10 +3,11 @@
 const express = require('express');
 const { db } = require('../db');
 const { requireAuth, requireAdmin } = require('../auth');
-const { now, DateTime, attendanceToday, ZONE } = require('../time');
+const { now, DateTime, attendanceToday, inclusiveDays, ZONE } = require('../time');
 const { day: validDay } = require('../requestValidation');
 const { calendarFrom, scheduledDays } = require('../leaveCalculation');
 const { employmentStatus } = require('../employment');
+const { syncBalance } = require('../leavePolicy');
 const { summarize } = require('../compute');
 const { changeAttendance, attendanceError } = require('../attendanceValidation');
 const { queueAttendanceAlert } = require('../attendanceSlack');
@@ -45,6 +46,14 @@ const eventsForUserBetween = db.prepare(
 );
 const getLateNormalOverride = db.prepare(
   `SELECT ignore_late, full_day FROM attendance_day_overrides WHERE user_id = ? AND day = ?`,
+);
+const leaveOnDay = db.prepare(
+  `SELECT id, start_date, end_date, kind, admin_note FROM leaves
+   WHERE user_id=? AND status IN ('PENDING','APPROVED') AND start_date<=? AND end_date>=?
+   AND (kind<>'HALF' OR start_date=?) ORDER BY id`,
+);
+const approvedShortDay = db.prepare(
+  "SELECT 1 FROM short_day_requests WHERE user_id=? AND status='APPROVED' AND date=? LIMIT 1",
 );
 const { setLateNormalOverride, markFullDay, resolveLateExplanation } = require('../lateExplanations');
 
@@ -144,6 +153,7 @@ router.get('/today', requireAdmin, (req, res) => {
     const employed = employmentStatus(u, session.day) !== 'NOT_EMPLOYED';
     const events = session.events;
     const s = session;
+    const fullDay = Boolean(scheduled && employed && !leave && getLateNormalOverride.get(u.id, session.day)?.full_day);
     // Device of the most recent punch that recorded one (their latest session).
     const lastWithDevice = [...events].reverse().find((e) => e.device);
     return {
@@ -165,6 +175,7 @@ router.get('/today', requireAdmin, (req, res) => {
       shiftStart: session.shift_start,
       shiftStartTs,
       leave,
+      fullDay,
       scheduled,
       employed,
       late: Boolean(
@@ -173,6 +184,7 @@ router.get('/today', requireAdmin, (req, res) => {
           employed &&
           scheduled > 0 &&
           !leave &&
+          !fullDay &&
           shiftStartTs &&
           nowTs > shiftStartTs + SHIFT_GRACE_MIN * 60000,
       ),
@@ -189,8 +201,20 @@ const getEvent = db.prepare(`SELECT * FROM events WHERE id = ?`);
 const updateEvent = db.prepare(`UPDATE events SET type = ?, ts = ?, day = ?, note = ? WHERE id = ?`);
 const deleteEvent = db.prepare(`DELETE FROM events WHERE id = ?`);
 const getUserName = db.prepare(
-  `SELECT id, name, shift_start, attendance_timezone, attendance_cutover FROM users WHERE id = ?`,
+  `SELECT id, name, role, active, join_date, exit_date, shift_start, attendance_timezone, attendance_cutover FROM users WHERE id = ?`,
 );
+
+function fullDayAllowed(user, day, summary) {
+  const employment = employmentStatus(user, day);
+  return (
+    user.role === 'EMPLOYEE' &&
+    employment !== 'NOT_EMPLOYED' &&
+    (!employment || summary.firstIn != null) &&
+    day <= attendanceToday(daySettings(user, day)) &&
+    Boolean(scheduledDays(day, calendarFrom(db))) &&
+    summary.valid !== false
+  );
+}
 
 // GET one employee's punches for a day (admin view for editing).
 router.get('/admin/day', requireAdmin, (req, res) => {
@@ -202,6 +226,7 @@ router.get('/admin/day', requireAdmin, (req, res) => {
   const events = eventsForUserDay.all(user.id, day);
   const summary = summarize(events, liveForDay(user, day));
   const override = getLateNormalOverride.get(user.id, day);
+  const coveringLeave = leaveOnDay.all(user.id, day, day, day).length > 0;
   res.json({
     user,
     day,
@@ -209,6 +234,8 @@ router.get('/admin/day', requireAdmin, (req, res) => {
     events: withTimes(events, daySettings(user, day)),
     lateNormal: override?.ignore_late === 1,
     fullDay: override?.full_day === 1,
+    coveringLeave,
+    canMarkFullDay: fullDayAllowed(user, day, summary) && !approvedShortDay.get(user.id, day),
     ...summary,
   });
 });
@@ -228,6 +255,38 @@ router.post('/admin/late-normal', requireAdmin, (req, res) => {
   res.json({ user_id: user.id, day, lateNormal: req.body.normal });
 });
 
+const continueLeave = db.prepare(
+  `INSERT INTO leaves (user_id, start_date, end_date, kind, category, reason, status, days, decided_by,
+    decided_ts, admin_note, created_ts, emergency_type)
+   SELECT user_id, ?, ?, kind, category, reason, status, ?, decided_by, decided_ts, ?, created_ts, emergency_type
+   FROM leaves WHERE id=?`,
+);
+const cancelLeave = db.prepare("UPDATE leaves SET status='CANCELLED', admin_note=? WHERE id=?");
+
+function removeLeaveDate(leave, day, actor) {
+  const date = DateTime.fromISO(day, { zone: ZONE });
+  const note = `Marked present by ${actor} for ${day}.`;
+  const remaining = [];
+  if (leave.kind === 'FULL') {
+    if (leave.start_date < day) remaining.push([leave.start_date, date.minus({ days: 1 }).toISODate()]);
+    if (day < leave.end_date) remaining.push([date.plus({ days: 1 }).toISODate(), leave.end_date]);
+  }
+  const replacements = remaining.map(
+    ([start, end]) =>
+      continueLeave.run(
+        start,
+        end,
+        inclusiveDays(start, end),
+        [leave.admin_note, `Remaining dates from leave #${leave.id}.`].filter(Boolean).join(' '),
+        leave.id,
+      ).lastInsertRowid,
+  );
+  const history = replacements.length
+    ? `Remaining dates recorded as ${replacements.map((id) => '#' + id).join(', ')}.`
+    : '';
+  cancelLeave.run([leave.admin_note, note, history].filter(Boolean).join(' '), leave.id);
+}
+
 router.post('/admin/full-day', requireAdmin, (req, res) => {
   const { day } = req.body;
   if (!validDay(day)) return res.status(400).json({ error: 'Choose a valid date.' });
@@ -235,23 +294,27 @@ router.post('/admin/full-day', requireAdmin, (req, res) => {
     .transaction(() => {
       const user = db.prepare("SELECT * FROM users WHERE id=? AND role='EMPLOYEE'").get(Number(req.body.user_id));
       if (!user) return { status: 404, error: 'Employee not found.' };
-      const punches = eventsForUserDay.all(user.id, day);
-      if (
-        employmentStatus(user, day) === 'NOT_EMPLOYED' ||
-        day > attendanceToday(daySettings(user, day)) ||
-        !scheduledDays(day, calendarFrom(db)) ||
-        !summarize(punches, null).firstIn
-      ) {
-        return { status: 409, error: 'Full day requires a clock-in on a scheduled workday.' };
+      const summary = summarize(eventsForUserDay.all(user.id, day), null);
+      if (!fullDayAllowed(user, day, summary)) {
+        return {
+          status: 409,
+          error:
+            'Choose a current or past scheduled workday within employment dates. Resolve any invalid punches first.',
+        };
       }
-      const leave = db
-        .prepare("SELECT 1 FROM leaves WHERE user_id=? AND status='APPROVED' AND start_date<=? AND end_date>=?")
-        .get(user.id, day, day);
-      const short = db
-        .prepare("SELECT 1 FROM short_day_requests WHERE user_id=? AND status='APPROVED' AND date=?")
-        .get(user.id, day);
-      if (leave || short) return { status: 409, error: 'Approved leave or Short Day already covers this date.' };
+      if (approvedShortDay.get(user.id, day))
+        return { status: 409, error: 'An approved Short Day already covers this date.' };
+      const leaves = leaveOnDay.all(user.id, day, day, day);
+      if (leaves.length && req.body.replace_leave !== true) {
+        return {
+          status: 409,
+          error: 'Leave covers this date. Reopen this date and confirm the change to full-day attendance.',
+        };
+      }
+      if (getLateNormalOverride.get(user.id, day)?.full_day && !leaves.length) return { status: 200, ok: true };
+      for (const leave of leaves) removeLeaveDate(leave, day, req.user.name);
       markFullDay(user.id, day, req.user.id);
+      if (leaves.length) syncBalance(user.id);
       return { status: 200, ok: true };
     })
     .immediate();

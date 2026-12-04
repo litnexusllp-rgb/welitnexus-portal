@@ -8,10 +8,12 @@ const asyncRoute = require('../asyncRoute');
 const express = require('express');
 const { db } = require('../db');
 const { requireAdmin, requireAuth, hasAdminAccess } = require('../auth');
-const { now, dayFromTs, DateTime, ZONE } = require('../time');
+const { now, dayFromTs, DateTime, ZONE, attendanceToday } = require('../time');
 const { summarize } = require('../compute');
 const asana = require('../asana');
 const { employmentStatus, overlapsEmployment } = require('../employment');
+const { fullDaysBetween } = require('../lateExplanations');
+const { calendarFrom, scheduledDays } = require('../leaveCalculation');
 
 const { daySettings, liveForDay, shiftInstant } = require('../attendanceSession');
 const router = express.Router();
@@ -126,6 +128,14 @@ async function buildKpi(req) {
       const cutoff = start + SHIFT_GRACE_MIN * 60000;
       if (s.firstIn <= cutoff || lateNormalDays.has(k)) a.onTime += 1;
     }
+  }
+  const calendar = calendarFrom(db);
+  for (const { user_id, day } of fullDaysBetween.all(start, end)) {
+    if (byUserDay[`${user_id}|${day}`]) continue;
+    const employee = userById.get(String(user_id));
+    if (!employee || employmentStatus(employee, day) || day > attendanceToday(daySettings(employee, day))) continue;
+    const a = (attendance[user_id] = attendance[user_id] || { days: 0, minutes: 0, present: 0, onTime: 0 });
+    a.days += scheduledDays(day, calendar);
   }
 
   // --- tasks completed in the month ---

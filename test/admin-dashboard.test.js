@@ -183,6 +183,7 @@ test('admin dashboard lists who is not in yet: late first, leave apart, partners
       { ...base, name: 'Asha', state: 'OFF', shiftStartTs: Date.UTC(2026, 10, 18, 10, 30) },
       { ...base, name: 'Bilal', state: 'OFF', late: true, shiftStartTs: Date.UTC(2026, 10, 18, 3, 30) },
       { ...base, name: 'Chen', state: 'IN', shiftStartTs: Date.UTC(2026, 10, 18, 3, 30) },
+      { ...base, name: 'Confirmed present', state: 'OFF', fullDay: true },
       { ...base, name: 'Dev', state: 'OFF', leave: 'FULL', shiftStartTs: Date.UTC(2026, 10, 18, 3, 30) },
       { ...base, name: 'Esha', state: 'OFF', leave: 'HALF', shiftStartTs: Date.UTC(2026, 10, 18, 3, 30) },
       { ...base, name: 'Partner', role: 'ADMIN', state: 'OFF', shiftStartTs: Date.UTC(2026, 10, 18, 3, 30) },
@@ -203,11 +204,11 @@ test('admin dashboard lists who is not in yet: late first, leave apart, partners
   assert.match(html, /Bilal<\/span><span class="dash-due dash-overdue">Late · shift/);
   assert.ok(html.indexOf('Bilal') < html.indexOf('Asha'));
   assert.match(html, /On leave today: Dev, Esha \(half day\)/);
-  assert.doesNotMatch(html, /Chen|Partner|Former/);
+  assert.doesNotMatch(html, /Chen|Confirmed present|Partner|Former/);
   // A weekend or full holiday: nobody is expected.
   const off = { people: today.people.map((p) => ({ ...p, scheduled: 0 })) };
   assert.match(notInMarkup(off), /No work is scheduled today/);
   // Everyone in.
   const allIn = { people: today.people.map((p) => ({ ...p, state: 'IN' })) };
-  assert.match(notInMarkup(allIn), /Everyone expected today has clocked in/);
+  assert.match(notInMarkup(allIn), /Everyone expected today is accounted for/);
 });

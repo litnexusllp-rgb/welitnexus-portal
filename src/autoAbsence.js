@@ -26,6 +26,7 @@ const activeEmployees = db.prepare(
   `SELECT id, name, attendance_timezone, attendance_cutover, active, join_date, exit_date FROM users WHERE active = 1 AND role = 'EMPLOYEE'`,
 );
 const inOnDay = db.prepare(`SELECT 1 FROM events WHERE user_id = ? AND type = 'IN' AND day = ? LIMIT 1`);
+const confirmedPresent = db.prepare('SELECT 1 FROM attendance_day_overrides WHERE user_id=? AND day=? AND full_day=1');
 const inWithinWindow = db.prepare(
   `SELECT 1 FROM events WHERE user_id = ? AND type = 'IN' AND day >= ? AND day <= ? LIMIT 1`,
 );
@@ -72,7 +73,7 @@ function flagAbsences(dayStr) {
     for (const u of activeEmployees.all()) {
       if (day > lastCompletedAttendanceDay(u)) continue;
       if (employmentStatus(u, day)) continue;
-      if (inOnDay.get(u.id, day)) continue; // they were present
+      if (inOnDay.get(u.id, day) || confirmedPresent.get(u.id, day)) continue;
       if (!inWithinWindow.get(u.id, windowStart, day)) continue; // no clock-in habit
       if (leaveCoveringDay.get(u.id, day, day)) continue; // already on/awaiting leave
       insertPendingLeave.run(u.id, day, day, holiday ? 'HALF' : 'FULL', reason, holiday ? 0.5 : 1, now().toMillis());

@@ -69,7 +69,7 @@
   function notInYet(today) {
     const all = today?.people || [];
     const staff = all.filter((p) => p.role === 'EMPLOYEE' && p.employed !== false);
-    const missing = staff.filter((p) => p.state === 'OFF' && p.scheduled !== 0);
+    const missing = staff.filter((p) => p.state === 'OFF' && p.scheduled !== 0 && !p.fullDay);
     const expected = missing
       .filter((p) => !p.leave)
       .sort(
@@ -107,7 +107,7 @@
               `<li><span>${esc(p.name)}</span><span class="dash-due${p.late ? ' dash-overdue' : ''}">${p.late ? 'Late · ' : ''}shift ${esc(shiftTime(p, today.officeZone))}</span></li>`,
           )
           .join('')}</ul>`
-      : '<p class="dash-muted">Everyone expected today has clocked in.</p>';
+      : '<p class="dash-muted">Everyone expected today is accounted for.</p>';
     const leave = onLeave.length
       ? `<p class="dash-muted">On leave today: ${onLeave
           .map((p) => esc(p.name) + (p.leave === 'HALF' ? ' (half day)' : ''))
