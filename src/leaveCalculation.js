@@ -131,7 +131,9 @@ function calculateLeaves(leaves, calendar) {
       const iso = date.toISODate(),
         requested = leave.kind === 'QUARTER' ? 0.25 : leave.kind === 'HALF' ? 0.5 : 1,
         period = periodFor(iso).start;
-      const payOverride = payOverrides[iso];
+      const adjustment = payOverrides[iso];
+      const payOverride = adjustment?.mode || adjustment;
+      const compensatedWorkDate = adjustment?.work_date;
       const scheduled =
         iso < EFFECTIVE && !paidException && !payOverride
           ? requested
@@ -153,7 +155,7 @@ function calculateLeaves(leaves, calendar) {
       }
       // A paid override covers any unpaid portion as an exception while charging
       // the same earned allowance the policy would normally allocate.
-      const chargedDays = paidException || payOverride === 'UNPAID' ? 0 : paidDays;
+      const chargedDays = paidException || compensatedWorkDate || payOverride === 'UNPAID' ? 0 : paidDays;
       if (payOverride === 'PAID') paidDays = scheduled;
       if (payOverride === 'UNPAID') {
         paidDays = 0;
@@ -180,6 +182,7 @@ function calculateLeaves(leaves, calendar) {
         non_working_days: requested - scheduled,
         unpaid_reason: unpaidDays ? reason : null,
         ...(payOverride ? { pay_override: payOverride, charged_days: chargedDays } : {}),
+        ...(compensatedWorkDate ? { compensated_work_date: compensatedWorkDate } : {}),
       });
       if (leave.kind === 'HALF') break;
       date = date.plus({ days: 1 });

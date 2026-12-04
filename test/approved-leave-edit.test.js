@@ -189,4 +189,49 @@ test('approved leave edits and Short Day conversions respect permissions and rec
       undefined,
     );
   });
+
+  await t.test('a worked weekend funds paid leave without a deduction or regular leave charge', async () => {
+    const saturday = '2026-11-28';
+    const sunday = '2026-11-29';
+    const insert = db.prepare('INSERT INTO events(user_id,day,type,ts) VALUES(?,?,?,?)');
+    for (const day of [saturday, sunday]) {
+      insert.run(employee.id, day, 'IN', Date.parse(day + 'T10:00:00+05:30'));
+      insert.run(employee.id, day, 'OUT', Date.parse(day + 'T17:00:00+05:30'));
+    }
+    const draft = {
+      user_id: employee.id,
+      start_date: '2026-12-15',
+      kind: 'HALF',
+      category: 'PAID_EXCEPTION',
+      reason: 'Weekend work',
+      work_date: saturday,
+    };
+    const mark = (fields) => request(admin, '/admin', { ...draft, ...fields });
+    assert.equal((await mark({ work_date: '2026-11-21' })).status, 409);
+    assert.equal((await mark({ user_id: coworker.id })).status, 409);
+    const estimate = await request(admin, '/preview', draft);
+    assert.equal(estimate.status, 200);
+    assert.equal(estimate.body.leave.deduction_estimate.total_paise, 0);
+    const recorded = await mark({});
+    assert.equal(recorded.status, 200);
+    assert.equal(recorded.body.leave.paid_days, 0.5);
+    assert.equal(recorded.body.leave.date_lines[0].compensated_work_date, saturday);
+    assert.deepEqual(recorded.body.leave.charges, []);
+    assert.equal((await mark({ start_date: '2026-12-17', kind: 'FULL' })).status, 409);
+    const second = await mark({ start_date: '2026-12-16' });
+    assert.equal(second.status, 200);
+    assert.equal((await edit(admin, recorded.body.leave.id, { kind: 'FULL' })).status, 409);
+
+    const existing = addLeave('2026-12-02');
+    const beforeAdjustment = payroll().deduction_paise;
+    const linked = await request(admin, `/${existing}/pay`, { day: '2026-12-02', mode: 'PAID', work_date: sunday });
+    assert.equal(linked.status, 200);
+    assert.equal(linked.body.leave.paid_days, 1);
+    assert.equal(linked.body.leave.date_lines[0].compensated_work_date, sunday);
+    assert.deepEqual(linked.body.leave.charges, []);
+    assert.ok(payroll().deduction_paise < beforeAdjustment);
+    assert.equal((await mark({ start_date: '2026-12-17', work_date: sunday })).status, 409);
+    assert.equal((await request(admin, `/${existing}/pay`, { day: '2026-12-02', mode: 'AUTO' })).status, 200);
+    assert.equal((await mark({ start_date: '2026-12-17', kind: 'FULL', work_date: sunday })).status, 200);
+  });
 });

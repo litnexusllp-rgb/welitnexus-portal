@@ -4,7 +4,7 @@ const asyncRoute = require('../asyncRoute');
 const express = require('express');
 const { db } = require('../db');
 const { requireAuth, requireAdmin, hasAdminAccess } = require('../auth');
-const { DateTime, ZONE, now, todayStr, inclusiveDays } = require('../time');
+const { DateTime, ZONE, now, todayStr, inclusiveDays, attendanceToday } = require('../time');
 const { resolveLateExplanation } = require('../lateExplanations');
 const { employmentStatus } = require('../employment');
 const { notify, notifyAdmins } = require('../notify');
@@ -22,6 +22,9 @@ const {
 } = require('../leavePolicy');
 const { estimateDeduction, savedDeduction } = require('../salaryDeduction');
 const { calendarFrom, scheduledDays, leavePayOverrides, payOverridesInRange } = require('../leaveCalculation');
+const { day: validDay } = require('../requestValidation');
+const { summarize } = require('../compute');
+const { daySettings } = require('../attendanceSession');
 
 const router = express.Router();
 router.use((_req, res, next) => {
@@ -66,6 +69,62 @@ const fail = (res, e) =>
   res.status(e.status || 500).json({ error: e.status ? e.message : 'Could not update leave. Please try again.' });
 const personalLeaveUnavailable = (res) =>
   res.status(403).json({ error: 'Personal leave is not available for admin accounts.' });
+
+const approvedPayOverrides = db.prepare(
+  "SELECT * FROM leaves WHERE user_id=? AND status='APPROVED' AND pay_overrides_json IS NOT NULL ORDER BY id",
+);
+const workPunches = db.prepare('SELECT type, ts FROM events WHERE user_id=? AND day=? ORDER BY ts,id');
+const confirmedWorkday = db.prepare('SELECT 1 FROM attendance_day_overrides WHERE user_id=? AND day=? AND full_day=1');
+
+function checkWorkedDateCredit(user, leave) {
+  const linked = Object.entries(leavePayOverrides(leave)).filter(([, adjustment]) => adjustment.work_date);
+  if (!linked.length) return;
+  const calendar = calendarFrom(db);
+  const usage = new Map();
+  function addUsage(row, workDate) {
+    const days = row.kind === 'HALF' ? 0.5 : 1;
+    usage.set(workDate, (usage.get(workDate) || 0) + days);
+  }
+  for (const row of approvedPayOverrides.all(user.id)) {
+    if (row.id === leave.id) continue;
+    for (const adjustment of Object.values(leavePayOverrides(row))) {
+      if (adjustment.work_date) addUsage(row, adjustment.work_date);
+    }
+  }
+  for (const [leaveDate, { work_date: workDate }] of linked) {
+    if (!validDay(workDate) || workDate >= leaveDate || workDate > attendanceToday(daySettings(user, workDate))) {
+      throw Object.assign(new Error('Choose a date already worked before the leave date.'), { status: 400 });
+    }
+    const punches = summarize(workPunches.all(user.id, workDate), null);
+    if (
+      employmentStatus(user, workDate) === 'NOT_EMPLOYED' ||
+      (!(punches.valid && punches.workedMinutes > 0) && !confirmedWorkday.get(user.id, workDate))
+    ) {
+      throw Object.assign(new Error('There is no recorded work for this employee on the selected work date.'), {
+        status: 409,
+      });
+    }
+    if (!scheduledDays(leaveDate, calendar)) {
+      throw Object.assign(new Error('Select a scheduled working date for the leave.'), { status: 409 });
+    }
+    addUsage(leave, workDate);
+    if (usage.get(workDate) > 1) {
+      throw Object.assign(new Error('This work date has already been used for the available compensatory leave.'), {
+        status: 409,
+      });
+    }
+  }
+}
+
+function linkNewLeaveToWorkDate(user, leave, workDate) {
+  if (!workDate) return;
+  if (leave.category !== PAID_EXCEPTION || leave.start_date !== leave.end_date) {
+    throw Object.assign(new Error('Link a work date to a single date of paid exception leave.'), { status: 400 });
+  }
+  leave.pay_overrides_json = JSON.stringify({ [leave.start_date]: { mode: 'PAID', work_date: workDate } });
+  checkWorkedDateCredit(user, leave);
+}
+
 function checkShortDays(userId, leave) {
   if (
     db
@@ -135,6 +194,7 @@ router.post('/preview', requireAuth, (req, res) => {
       user_id: userId,
       status: admin ? 'APPROVED' : 'PENDING',
     };
+    if (admin) linkNewLeaveToWorkDate(user, leave, req.body.work_date);
     assertAvailable(userId, leave);
     res.json({
       leave: { ...describeLeave(leave), deduction_estimate: estimateDeduction(userId, leave) },
@@ -244,6 +304,7 @@ router.post('/admin', requireAdmin, (req, res) => {
           status: 409,
         });
       }
+      linkNewLeaveToWorkDate(user, leave, req.body.work_date);
       assertAvailable(user.id, leave);
       leaveId = insertApprovedLeave.run({
         ...leave,
@@ -251,7 +312,7 @@ router.post('/admin', requireAdmin, (req, res) => {
         decided_by: req.user.id,
         decided_ts: now().toMillis(),
         created_ts: now().toMillis(),
-        pay_overrides_json: null,
+        pay_overrides_json: leave.pay_overrides_json ?? null,
         deduction_quote_json: JSON.stringify(estimateDeduction(user.id, leave)),
       }).lastInsertRowid;
       if (req.body.replace_auto_absence === true && leave.start_date === leave.end_date) {
@@ -332,6 +393,7 @@ function approvedEdit(req) {
     }
   }
   if (scheduleChanged || leave.category !== original.category) assertAvailable(original.user_id, leave, original.id);
+  if (scheduleChanged) checkWorkedDateCredit(getUser.get(original.user_id), leave);
   return { original, leave, admin };
 }
 
@@ -351,8 +413,12 @@ const setLeavePay = db.prepare(
   'UPDATE leaves SET pay_overrides_json=?, deduction_quote_json=?, admin_note=? WHERE id=?',
 );
 router.post('/:id/pay', requireAdmin, require('../requestValidation').validateParams, (req, res) => {
-  const { day, mode } = req.body;
-  if (!require('../requestValidation').day(day) || !['AUTO', 'PAID', 'UNPAID'].includes(mode)) {
+  const { day, mode, work_date: workDate } = req.body;
+  if (
+    !validDay(day) ||
+    !['AUTO', 'PAID', 'UNPAID'].includes(mode) ||
+    (workDate && (mode !== 'PAID' || !validDay(workDate)))
+  ) {
     return res.status(400).json({ error: 'Choose a valid date and leave pay setting.' });
   }
   try {
@@ -371,13 +437,17 @@ router.post('/:id/pay', requireAdmin, require('../requestValidation').validatePa
           throw Object.assign(new Error('This date has no scheduled working time.'), { status: 409 });
         }
         const overrides = leavePayOverrides(leave);
-        const previous = overrides[day] || 'AUTO';
-        if (mode !== previous) {
+        const adjustment = overrides[day];
+        const previous = adjustment?.mode || adjustment || 'AUTO';
+        if (mode !== previous || (workDate || '') !== (adjustment?.work_date || '')) {
           if (mode === 'AUTO') delete overrides[day];
-          else overrides[day] = mode;
+          else overrides[day] = workDate ? { mode, work_date: workDate } : mode;
           leave.pay_overrides_json = Object.keys(overrides).length ? JSON.stringify(overrides) : null;
+          if (workDate) checkWorkedDateCredit(getUser.get(leave.user_id), leave);
           const quote = estimateDeduction(leave.user_id, leave);
-          const note = `Leave pay for ${day}: ${previous} → ${mode} by ${req.user.name} on ${todayStr()}.`;
+          const before = adjustment?.work_date ? `${previous} (work date ${adjustment.work_date})` : previous;
+          const after = workDate ? `${mode} (work date ${workDate})` : mode;
+          const note = `Leave pay for ${day}: ${before} → ${after} by ${req.user.name} on ${todayStr()}.`;
           setLeavePay.run(
             leave.pay_overrides_json,
             JSON.stringify(quote),
