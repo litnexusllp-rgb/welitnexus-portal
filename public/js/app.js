@@ -1880,15 +1880,19 @@
       <div class="form-row one"><div class="field"><label for="elReason" id="elReasonLabel">Reason (optional)</label><textarea id="elReason" maxlength="500">${esc(leave.reason || '')}</textarea></div></div>
       <div class="form-row one"><div class="field"><label for="elEmergency">Emergency exception</label><select id="elEmergency"><option value="NONE">None — planned leave</option><option value="HEALTH">Health emergency</option><option value="OTHER">Other emergency</option></select></div></div>
       <div id="elPreview" class="leave-payment-preview" role="status" aria-live="polite"></div>
+      ${admin && leave.start_date === leave.end_date ? '<button type="button" class="btn btn-ghost btn-sm" id="elConvert">Convert to Short Day</button>' : ''}
       <div class="modal-actions"><button class="btn btn-ghost" id="mCancel">Cancel</button><button class="btn btn-primary" id="elSave" disabled>Save changes</button></div>`);
     $('#elKind').value = leave.kind;
     $('#elCategory').value = LEAVE_CATEGORIES[leave.category] ? leave.category : 'REGULAR';
     $('#elEmergency').value = leave.emergency_type || 'NONE';
     const form = wireLeavePreview('el', '#elSave', admin, leave.id);
     $('#mCancel').addEventListener('click', closeModal);
+    const convert = $('#elConvert');
+    convert?.addEventListener('click', () => confirmShortDayConversion(leave, employeeName));
     $('#elSave').addEventListener('click', async () => {
       if (!form.ready()) return;
       form.saving(true);
+      if (convert) convert.disabled = true;
       try {
         await api.post(`/leaves/${leave.id}/edit`, form.payload());
         if (form.connected()) closeModal();
@@ -1900,7 +1904,37 @@
         toast(e.message, true);
       } finally {
         form.saving(false);
+        if (convert) convert.disabled = false;
       }
+    });
+  }
+
+  function confirmShortDayConversion(leave, employeeName) {
+    modal(`<h3>Convert to Short Day</h3>
+      <p><strong>${esc(employeeName)}</strong> · ${fmtDate(leave.start_date)}</p>
+      <p>This replaces the approved leave with an approved Short Day for the same date. Leave balances and payroll will follow the Short Day rules.</p>
+      <p id="convertLeaveStatus" role="alert"></p>
+      <div class="modal-actions"><button type="button" class="btn btn-ghost" id="convertLeaveBack">Back</button>
+      <button type="button" class="btn btn-primary" id="convertLeaveSave">Confirm conversion</button></div>`);
+    const back = $('#convertLeaveBack');
+    const button = $('#convertLeaveSave');
+    const status = $('#convertLeaveStatus');
+    back.addEventListener('click', () => openApprovedLeaveEdit(leave, employeeName));
+    button.addEventListener('click', async () => {
+      back.disabled = button.disabled = true;
+      status.textContent = '';
+      try {
+        await api.post(`/short-days/admin/convert-leave/${leave.id}`, {});
+      } catch (e) {
+        status.textContent = e.message;
+        back.disabled = button.disabled = false;
+        return;
+      }
+      if (button.isConnected) closeModal();
+      toast('Leave converted to Short Day');
+      LEAVE_BALANCES = [];
+      await refreshEmployeeLeaveData();
+      if ($('#employeeTeamLeave')?.open) await Promise.all([loadOnLeave(), loadLeaveSummary()]);
     });
   }
 

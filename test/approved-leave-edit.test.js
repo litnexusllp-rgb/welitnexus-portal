@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
-test('approved leave edits enforce the office-date deadline and recalculate payroll', async (t) => {
+test('approved leave edits and Short Day conversions respect permissions and recalculate payroll', async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ems-approved-leave-edit-'));
   process.env.DB_PATH = path.join(dir, 'synthetic.db');
   process.env.NODE_ENV = 'test';
@@ -18,6 +18,7 @@ test('approved leave edits enforce the office-date deadline and recalculate payr
 
   const { db } = require('../src/db');
   const router = require('../src/routes/leaves');
+  const shortDays = require('../src/routes/shortDays');
   const { buildSalaries } = require('../src/salaries');
   const { saveSalary } = require('../src/salaryDeduction');
   t.after(() => {
@@ -49,7 +50,7 @@ test('approved leave edits enforce the office-date deadline and recalculate payr
         .run(employee.id, start, end, status, category, admin.id).lastInsertRowid,
     );
   const get = (id) => db.prepare('SELECT * FROM leaves WHERE id=?').get(id);
-  const request = (user, url, body, method = 'POST') =>
+  const request = (user, url, body, method = 'POST', routes = router) =>
     new Promise((resolve, reject) => {
       const req = { method, url, baseUrl: '', body, query: {}, user, adminConsole: user?.role === 'ADMIN' };
       const res = {
@@ -63,7 +64,7 @@ test('approved leave edits enforce the office-date deadline and recalculate payr
           resolve({ status: this.statusCode, body });
         },
       };
-      router.handle(req, res, (error) => reject(error || new Error('Route did not respond')));
+      routes.handle(req, res, (error) => reject(error || new Error('Route did not respond')));
     });
 
   const original = addLeave('2026-11-27', '2026-11-30');
@@ -112,5 +113,36 @@ test('approved leave edits enforce the office-date deadline and recalculate payr
   assert.equal(adminCorrection.body.leave.paid_days, 1);
   assert.ok(
     db.prepare("SELECT 1 FROM notifications WHERE user_id=? AND title='Approved leave updated'").get(employee.id),
+  );
+
+  const convert = (actor, id, fields = {}) => request(actor, `/admin/convert-leave/${id}`, fields, 'POST', shortDays);
+  assert.equal((await convert(null, regular)).status, 401);
+  assert.equal((await convert(employee, regular)).status, 403);
+  assert.equal((await convert(admin, pending)).status, 409);
+  const multiDay = addLeave('2026-12-09', '2026-12-10');
+  assert.equal((await convert(admin, multiDay)).status, 409);
+  assert.equal(get(multiDay).status, 'APPROVED');
+  const conflict = addLeave('2026-12-08');
+  addLeave('2026-12-08', undefined, 'PENDING');
+  assert.equal((await convert(admin, conflict)).status, 409);
+  assert.equal(get(conflict).status, 'APPROVED');
+
+  const payroll = () => buildSalaries(db, '2026-12', employee.id).rows[0];
+  const previous = payroll();
+  const converted = await convert(admin, regular, { user_id: coworker.id, date: '2026-12-11' });
+  assert.equal(converted.status, 200);
+  const { request: shortDay } = converted.body;
+  assert.equal(shortDay.status, 'APPROVED');
+  assert.equal(shortDay.date, '2026-12-07');
+  assert.equal(shortDay.user_id, employee.id);
+  assert.equal(shortDay.reason, get(regular).reason);
+  assert.equal(shortDay.minutes, null);
+  assert.equal(get(regular).status, 'CANCELLED');
+  assert.match(get(regular).admin_note, /Converted to Short Day/);
+  assert.equal(payroll().unpaid_leave_days, previous.unpaid_leave_days - 1);
+  assert.equal(payroll().approved_short_day_count, previous.approved_short_day_count + 1);
+  assert.equal((await convert(admin, regular)).status, 409);
+  assert.ok(
+    db.prepare("SELECT 1 FROM notifications WHERE user_id=? AND title='Leave converted to Short Day'").get(employee.id),
   );
 });
