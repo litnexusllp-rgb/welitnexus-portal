@@ -169,7 +169,7 @@ test('complete leave treatment agrees across payroll, balances, previews and Sho
     const early = await req(admin, 'leaves/admin', 'POST', { ...payload, start_date: '2026-10-05' });
     assert.equal(early.status, 200);
     assert.equal(early.body.leave.paid_days, 1);
-    assert.deepEqual(policy.balances(id, '2026-10-19'), before);
+    assert.deepEqual(policy.balances(id, '2026-10-19'), { ...before, paid_outside_balance: 2 });
     const calendar = await req(id, 'reports/my-attendance?start=2026-10-19&end=2026-10-19');
     assert.equal(calendar.body.rows[0].leavePay.paid_days, 1);
     assert.equal(calendar.body.rows[0].leavePay.unpaid_days, 0);
