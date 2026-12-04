@@ -36,10 +36,11 @@ function buildSalaries(db, month = todayStr().slice(0, 7), userId = null) {
         .all(period.end, ...scope);
       const leaves = db
         .prepare(
-          `SELECT id,user_id,start_date,end_date,kind,category,status FROM leaves
+          `SELECT id,user_id,start_date,end_date,kind,category,status,pay_overrides_json FROM leaves
       WHERE status IN ('APPROVED','PENDING') AND start_date<=? AND end_date>=? ${userId === null ? '' : 'AND user_id=?'} ORDER BY start_date,id`,
         )
-        .all(period.end, periodFor(period.start).start, ...scope);
+        .all(period.end, periodFor(period.start).start, ...scope)
+        .map(({ pay_overrides_json, ...leave }) => (pay_overrides_json ? { ...leave, pay_overrides_json } : leave));
       const reviews = db
         .prepare(
           `SELECT r.*,u.name AS reviewer_name FROM salary_month_reviews r

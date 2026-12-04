@@ -110,7 +110,7 @@ function balances(userId, date = todayStr(), excludeRequestId = null) {
     const calculated = ledger.get(leave);
     for (const line of calculated.date_lines) {
       if (line.date.slice(0, 7) === date.slice(0, 7) && calculated.category === 'REGULAR') {
-        if (leave.status === 'APPROVED') monthUsed += line.paid_days;
+        if (leave.status === 'APPROVED') monthUsed += line.charged_days ?? line.paid_days;
         else monthPending += line.paid_days;
         if (leave.source === 'SHORT_DAY') {
           short_day.paid_days += line.paid_days;

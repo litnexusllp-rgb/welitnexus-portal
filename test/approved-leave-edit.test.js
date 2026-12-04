@@ -145,4 +145,48 @@ test('approved leave edits and Short Day conversions respect permissions and rec
   assert.ok(
     db.prepare("SELECT 1 FROM notifications WHERE user_id=? AND title='Leave converted to Short Day'").get(employee.id),
   );
+
+  await t.test('pay overrides change the selected date without shifting the paid allowance', async () => {
+    addLeave('2026-11-16');
+    const id = adminCorrection.body.leave.id;
+    const day = '2026-11-30';
+    const pay = (actor, leaveId, date, mode) => request(actor, `/${leaveId}/pay`, { day: date, mode });
+    const november = () => buildSalaries(db, '2026-11', employee.id).rows[0];
+    const before = november();
+    assert.equal(before.unpaid_leave_days, 0.5);
+    assert.equal((await pay(employee, id, day, 'PAID')).status, 403);
+    assert.equal((await pay(admin, pending, '2026-12-03', 'PAID')).status, 409);
+    assert.equal((await pay(admin, id, '2026-11-27', 'PAID')).status, 409);
+
+    const paid = await pay(admin, id, day, 'PAID');
+    assert.equal(paid.status, 200);
+    assert.equal(paid.body.leave.paid_days, 1);
+    assert.equal(paid.body.leave.date_lines[0].pay_override, 'PAID');
+    assert.equal(paid.body.leave.date_lines[0].charged_days, 0.5);
+    assert.equal(paid.body.leave.deduction_estimate.total_paise, 0);
+    assert.equal(november().unpaid_leave_days, 0);
+    assert.notEqual(november().source_fingerprint, before.source_fingerprint);
+    assert.match(get(id).admin_note, /AUTO → PAID by Admin/);
+
+    const unpaid = await pay(admin, id, day, 'UNPAID');
+    assert.equal(unpaid.body.leave.unpaid_days, 1);
+    assert.equal(november().unpaid_leave_days, 1);
+    assert.ok(november().deduction_lines[0].reasons.includes('ADMIN_UNPAID'));
+    const automatic = await pay(admin, id, day, 'AUTO');
+    assert.equal(automatic.body.leave.unpaid_days, 0.5);
+    assert.equal(november().source_fingerprint, before.source_fingerprint);
+
+    assert.equal((await pay(admin, multiDay, '2026-12-10', 'PAID')).status, 200);
+    assert.equal((await edit(employee, multiDay, { kind: 'HALF' })).status, 403);
+    const split = await request(admin, `/${multiDay}/half-day`, { day: '2026-12-09' });
+    assert.equal(split.status, 200);
+    assert.equal(
+      split.body.leaves.find((leave) => leave.start_date === '2026-12-10').date_lines[0].pay_override,
+      'PAID',
+    );
+    assert.equal(
+      split.body.leaves.find((leave) => leave.start_date === '2026-12-09').date_lines[0].pay_override,
+      undefined,
+    );
+  });
 });

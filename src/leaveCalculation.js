@@ -9,6 +9,16 @@ const PAID_EXCEPTION = 'PAID_EXCEPTION';
 const bucketFor = (category) =>
   category === 'FLEXI' ? 'flexi' : ['BIRTHDAY', 'ANNIVERSARY'].includes(category) ? 'special' : 'regular';
 
+function leavePayOverrides(leave) {
+  return JSON.parse(leave.pay_overrides_json || '{}');
+}
+
+function payOverridesInRange(leave, { start_date, end_date, kind }) {
+  const end = kind === 'HALF' ? start_date : end_date;
+  const entries = Object.entries(leavePayOverrides(leave)).filter(([day]) => day >= start_date && day <= end);
+  return entries.length ? JSON.stringify(Object.fromEntries(entries)) : null;
+}
+
 function periodFor(iso) {
   const d = DateTime.fromISO(iso, { zone: ZONE }),
     year = d.month >= 10 ? d.year : d.year - 1;
@@ -90,6 +100,7 @@ function calculateLeaves(leaves, calendar) {
       bucket = bucketFor(category),
       charges = new Map(),
       date_lines = [];
+    const payOverrides = leave.status === 'APPROVED' ? leavePayOverrides(leave) : {};
     let paid = 0,
       unpaid = 0,
       nonWorking = 0;
@@ -120,8 +131,11 @@ function calculateLeaves(leaves, calendar) {
       const iso = date.toISODate(),
         requested = leave.kind === 'QUARTER' ? 0.25 : leave.kind === 'HALF' ? 0.5 : 1,
         period = periodFor(iso).start;
+      const payOverride = payOverrides[iso];
       const scheduled =
-        iso < EFFECTIVE && !paidException ? requested : Math.min(requested, scheduledDays(iso, calendar));
+        iso < EFFECTIVE && !paidException && !payOverride
+          ? requested
+          : Math.min(requested, scheduledDays(iso, calendar));
       const month = iso.slice(0, 7),
         annualKey = `${leave.user_id}:${period}:${bucket}`,
         monthlyKey = `${leave.user_id}:${month}`;
@@ -137,14 +151,22 @@ function calculateLeaves(leaves, calendar) {
         paidDays = Math.min(scheduled, yearlyAvailable, monthlyAvailable);
         if (paidDays < scheduled) reason = monthlyAvailable < scheduled ? 'MONTHLY_LIMIT' : 'ANNUAL_LIMIT';
       }
+      // A paid override covers any unpaid portion as an exception while charging
+      // the same earned allowance the policy would normally allocate.
+      const chargedDays = paidException || payOverride === 'UNPAID' ? 0 : paidDays;
+      if (payOverride === 'PAID') paidDays = scheduled;
+      if (payOverride === 'UNPAID') {
+        paidDays = 0;
+        reason = 'ADMIN_UNPAID';
+      }
       const unpaidDays = scheduled - paidDays;
-      if (paidDays && !paidException) {
+      if (chargedDays) {
         const key = `${period}:${bucket}`;
         if (!charges.has(key)) charges.set(key, { period, bucket, days: 0 });
-        charges.get(key).days += paidDays;
+        charges.get(key).days += chargedDays;
         if (counted) {
-          annual.set(annualKey, (annual.get(annualKey) || 0) + paidDays);
-          if (bucket === 'regular') monthly.set(monthlyKey, (monthly.get(monthlyKey) || 0) + paidDays);
+          annual.set(annualKey, (annual.get(annualKey) || 0) + chargedDays);
+          if (bucket === 'regular') monthly.set(monthlyKey, (monthly.get(monthlyKey) || 0) + chargedDays);
         }
       }
       paid += paidDays;
@@ -157,6 +179,7 @@ function calculateLeaves(leaves, calendar) {
         unpaid_days: unpaidDays,
         non_working_days: requested - scheduled,
         unpaid_reason: unpaidDays ? reason : null,
+        ...(payOverride ? { pay_override: payOverride, charged_days: chargedDays } : {}),
       });
       if (leave.kind === 'HALF') break;
       date = date.plus({ days: 1 });
@@ -186,5 +209,7 @@ module.exports = {
   calendarFrom,
   scheduledDays,
   shortDayCharges,
+  leavePayOverrides,
+  payOverridesInRange,
   calculateLeaves,
 };
