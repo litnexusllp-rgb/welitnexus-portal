@@ -7,6 +7,8 @@ const { db } = require('../db');
 const { requireAdmin } = require('../auth');
 const { now, attendanceToday } = require('../time');
 const { summarize } = require('../compute');
+const { fullDaysBetween } = require('../lateExplanations');
+const { calendarFrom, scheduledDays } = require('../leaveCalculation');
 
 const router = express.Router();
 
@@ -30,6 +32,12 @@ router.get('/', requireAdmin, (_req, res) => {
     const d = (perDay[day] = perDay[day] || { present: 0, minutes: 0 });
     if (s.firstIn != null) d.present += 1;
     d.minutes += s.workedMinutes;
+  }
+  const calendar = calendarFrom(db);
+  for (const { user_id, day } of fullDaysBetween.all(startDay, today)) {
+    if (byUserDay[`${user_id}|${day}`] || !scheduledDays(day, calendar)) continue;
+    const d = (perDay[day] = perDay[day] || { present: 0, minutes: 0 });
+    d.present += 1;
   }
   const attendance = [];
   for (let i = 0; i < days; i++) {

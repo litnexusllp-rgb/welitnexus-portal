@@ -14,7 +14,7 @@ const { summarize } = require('../compute');
 const { halfHolidayStatus, addAttendanceTotals } = require('../holidayAttendance');
 const { day: validDay } = require('../requestValidation');
 const { notifyAdmins } = require('../notify');
-const { approveLateExplanation } = require('../lateExplanations');
+const { approveLateExplanation, fullDaysBetween } = require('../lateExplanations');
 const { employmentStatus, overlapsEmployment } = require('../employment');
 const { calculationFor } = require('../leavePolicy');
 
@@ -67,7 +67,7 @@ function eachDay(start, end) {
 }
 
 // Decide a single day's status given precomputed context.
-function classify(day, summary, leaveKind, isHoliday, isFuture, isWorkingOverride, user) {
+function classify(day, summary, leaveKind, isHoliday, isFuture, isWorkingOverride, user, markedPresent) {
   const employment = employmentStatus(user, day);
   if (employment === 'NOT_EMPLOYED') return employment;
   if (summary?.valid === false) return 'INVALID';
@@ -75,7 +75,8 @@ function classify(day, summary, leaveKind, isHoliday, isFuture, isWorkingOverrid
   // from an unknown employment interval.
   if (employment && !summary?.firstIn && !leaveKind) return employment;
   const weekday = DateTime.fromISO(day, { zone: ZONE }).weekday; // 1=Mon..7=Sun
-  const clockedIn = summary && summary.firstIn != null; // showed up = clocked in at all
+  const scheduled = (!isHoliday || isHoliday.duration === 'HALF') && (weekday < 6 || isWorkingOverride);
+  const clockedIn = summary?.firstIn != null || (markedPresent && scheduled && !leaveKind);
   if (isFuture) return 'FUTURE';
   if (isHoliday && isHoliday.duration === 'HALF')
     return halfHolidayStatus({ clockedIn, leaveKind, weekend: weekday >= 6 && !isWorkingOverride });
@@ -142,7 +143,17 @@ function buildAttendanceReport(user, req) {
     const localToday = attendanceToday(c);
     const s = byDay[day] ? summarize(byDay[day], liveForDay(user, day)) : null;
     const leave = leaveByDay[day];
-    const status = classify(day, s, leave?.kind, holidaySet[day], day > localToday, !!workingSet[day], user);
+    const markedPresent = lateNormalDays.get(day)?.full_day === 1;
+    const status = classify(
+      day,
+      s,
+      leave?.kind,
+      holidaySet[day],
+      day > localToday,
+      !!workingSet[day],
+      user,
+      markedPresent,
+    );
     const excluded = status === 'NOT_EMPLOYED' || status === 'INVALID' || status === 'EMPLOYMENT_UNKNOWN';
     addAttendanceTotals(totals, status, !excluded && s ? s.workedMinutes : 0);
     const halfHoliday = holidaySet[day]?.duration === 'HALF';
@@ -174,7 +185,8 @@ function buildAttendanceReport(user, req) {
       s.state !== 'OUT'
     );
     const approvedShortDay = shortMinutesByDay.has(day);
-    const fullDayOverride = lateNormalDays.get(day)?.full_day === 1 && !leave && !approvedShortDay;
+    const fullDayOverride =
+      markedPresent && !leave && !approvedShortDay && ['PRESENT', 'HALF_HOLIDAY_PRESENT'].includes(status);
     const short =
       !fullDayOverride &&
       !noClockOut &&
@@ -399,6 +411,7 @@ router.get('/register', requireAdmin, (req, res) => {
       leaveByUserDay[`${l.user_id}|${d}`] = l.kind;
     }
   }
+  const markedPresent = new Set(fullDaysBetween.all(start, end).map(({ user_id, day }) => `${user_id}|${day}`));
 
   const users = reportUsers
     .all()
@@ -417,6 +430,7 @@ router.get('/register', requireAdmin, (req, res) => {
           day > attendanceToday(daySettings(u, day)),
           !!workingSet[day],
           u,
+          markedPresent.has(`${u.id}|${day}`),
         );
         cells[day] = status;
         addAttendanceTotals(totals, status);

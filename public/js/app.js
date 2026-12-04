@@ -4096,6 +4096,8 @@
     const future = performanceRow?.status === 'FUTURE';
     const explanation = performanceRow?.lateExplanation;
     const existingFullLeave = target && performanceRow?.leaveKind === 'FULL' ? performanceRow.approvedLeave : null;
+    const markedPresent = data.fullDay && !data.coveringLeave;
+    const fullDayButton = `<button id="fixWorkedFull" ${!data.canMarkFullDay || markedPresent ? 'disabled' : ''}><strong>Full day</strong><span>${markedPresent ? 'Marked present' : 'Mark present'}</span></button>`;
     const punchControls = future
       ? ''
       : `${data.error ? `<p style="color:var(--danger);" role="alert">${esc(data.error)}</p>` : ''}${
@@ -4116,11 +4118,11 @@
             : `<div class="empty attendance-editor-empty">No punches recorded for this day.</div>`
         }
       ${
-        performanceRow && (performanceRow.late || performanceRow.lateOverride || data.lateNormal)
+        data.lateNormal || performanceRow?.late
           ? `
         <div class="attendance-punctuality">
-          <div><strong>Punctuality</strong><div class="attendance-editor-hint">${data.lateNormal ? 'This day is treated as Normal by admin override.' : 'This clock-in is currently counted as Late.'}</div></div>
-          <button class="btn ${data.lateNormal ? 'btn-ghost' : 'btn-primary'} btn-sm" id="lateNormalBtn">${data.lateNormal ? 'Restore late status' : 'Mark late as normal'}</button>
+          <div><strong>${markedPresent ? 'Attendance override' : 'Punctuality'}</strong><div class="attendance-editor-hint">${markedPresent ? 'Marked present by an admin. Recorded punch times are shown below.' : data.lateNormal ? 'This day is treated as Normal by admin override.' : 'This clock-in is currently counted as Late.'}</div></div>
+          <button class="btn ${data.lateNormal ? 'btn-ghost' : 'btn-primary'} btn-sm" id="lateNormalBtn">${markedPresent ? 'Use recorded attendance' : data.lateNormal ? 'Restore late status' : 'Mark late as normal'}</button>
         </div>`
           : ''
       }
@@ -4149,19 +4151,22 @@
             : ''
       }
       ${
-        target
+        data.user.role === 'EMPLOYEE'
           ? `<section class="date-action-panel" aria-label="Mark this date">
         <strong>Mark this date</strong>
-        ${
-          existingFullLeave
-            ? '<button class="btn btn-primary btn-sm" id="fixAdjustLeave">Adjust to half day</button>'
-            : `<div class="date-action-tabs">
-          <button id="fixWorkedFull" ${future || !data.firstIn || data.fullDay ? 'disabled' : ''}><strong>Full day</strong><span>Excuse lateness</span></button>
+        <div class="date-action-tabs">
+          ${fullDayButton}
+          ${
+            existingFullLeave
+              ? '<button id="fixAdjustLeave"><strong>Half day</strong><span>Adjust approved leave</span></button>'
+              : target
+                ? `
           <button id="fixHalfLeave"><strong>Half day</strong><span>0.5 day of leave</span></button>
           <button id="fixShortDay" ${performanceRow?.approvedShortDay ? 'disabled' : ''}><strong>Short day</strong><span>${performanceRow?.approvedShortDay ? 'Already approved' : 'Mark as approved'}</span></button>
-          <button id="fixFullLeave"><strong>Leave</strong><span>1 day of leave</span></button>
-        </div>`
-        }
+          <button id="fixFullLeave"><strong>Leave</strong><span>1 day of leave</span></button>`
+                : ''
+          }
+        </div>
         <p id="fixDateError" role="alert"></p>
       </section>`
           : ''
@@ -4183,6 +4188,7 @@
       if (button.isConnected) closeModal();
       toast(message);
       if (onDone) await onDone();
+      else await Promise.all([loadEmpReport(), loadRegister()]);
     }
     $('#fixApproveLate')?.addEventListener('click', (event) =>
       saveDateAction(
@@ -4192,9 +4198,25 @@
         'Marked as normal',
       ),
     );
-    $('#fixWorkedFull')?.addEventListener('click', (event) =>
-      saveDateAction(event.currentTarget, '/attendance/admin/full-day', { user_id: userId, day }, 'Full day recorded'),
-    );
+    $('#fixWorkedFull')?.addEventListener('click', (event) => {
+      const recordFullDay = (button, replace_leave = false) =>
+        saveDateAction(
+          button,
+          '/attendance/admin/full-day',
+          { user_id: userId, day, replace_leave },
+          'Marked present for the full day',
+        );
+      if (!data.coveringLeave) return recordFullDay(event.currentTarget);
+      modal(`<h3>Mark present for the full day</h3>
+        <p><strong>${esc(data.user.name)}</strong> · ${esc(fmtDate(day))}</p>
+        <p>This removes leave for this date and updates leave balances and payroll. Other dates in the request stay as recorded.</p>
+        <p id="fixDateError" role="alert"></p>
+        <div class="modal-actions"><button class="btn btn-ghost" id="fullDayBack">Back</button><button class="btn btn-primary" id="fullDayConfirm">Mark present</button></div>`);
+      $('#fullDayBack').addEventListener('click', () =>
+        openAttendanceEditor(userId, day, onDone, performanceRow, employee),
+      );
+      $('#fullDayConfirm').addEventListener('click', (confirmation) => recordFullDay(confirmation.currentTarget, true));
+    });
     $('#fixAdjustLeave')?.addEventListener('click', () => openHalfDayAdjustment(target, existingFullLeave));
     $('#fixFullLeave')?.addEventListener('click', () => openMarkLeaveModal(target));
     $('#fixHalfLeave')?.addEventListener('click', () => openMarkLeaveModal(target, 'HALF'));
@@ -4204,9 +4226,16 @@
     $('#lateNormalBtn')?.addEventListener('click', async () => {
       try {
         await api.post('/attendance/admin/late-normal', { user_id: userId, day, normal: !data.lateNormal });
-        toast(data.lateNormal ? 'Automatic late status restored' : 'Marked as normal ✓');
+        toast(
+          markedPresent
+            ? 'Recorded attendance restored'
+            : data.lateNormal
+              ? 'Automatic late status restored'
+              : 'Marked as normal ✓',
+        );
         closeModal();
         if (onDone) await onDone();
+        else await Promise.all([loadEmpReport(), loadRegister()]);
       } catch (e) {
         toast(e.message, true);
       }
@@ -5150,7 +5179,7 @@
         tag = 'No clock-out';
       } else if (r.lateOverride) {
         cls = 'pcal-ok';
-        tag = r.fullDayOverride ? 'Full day' : 'Late excused';
+        tag = r.fullDayOverride ? 'Full day · Marked present' : 'Late excused';
       } else if (r.late) {
         cls = 'pcal-late';
         tag = `Late ${r.minutesLate}m`;
