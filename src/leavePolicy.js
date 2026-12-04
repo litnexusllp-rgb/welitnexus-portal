@@ -158,6 +158,7 @@ function balances(userId, date = todayStr(), excludeRequestId = null) {
     taken: total('taken'),
     upcoming: total('upcoming'),
     paid_outside_balance: paidOutsideBalance,
+    overdrawn: Object.values(buckets).reduce((total, b) => total + Math.max(0, b.used - b.entitlement), 0),
     balance: total('remaining'),
     pending: total('pending'),
     available: total('available'),
