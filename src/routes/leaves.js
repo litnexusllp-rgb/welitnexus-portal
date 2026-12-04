@@ -7,7 +7,7 @@ const { requireAuth, requireAdmin, hasAdminAccess } = require('../auth');
 const { DateTime, ZONE, now, todayStr, inclusiveDays } = require('../time');
 const { resolveLateExplanation } = require('../lateExplanations');
 const { employmentStatus } = require('../employment');
-const { notify } = require('../notify');
+const { notify, notifyAdmins } = require('../notify');
 const { flagAbsences, lastCompletedAttendanceDay } = require('../autoAbsence');
 const {
   CATEGORIES,
@@ -44,8 +44,10 @@ const allLeaves = db.prepare(
 // Existing pending/approved leaves for a user that overlap a [start,end] range.
 const overlappingLeaves = db.prepare(
   `SELECT id FROM leaves WHERE user_id = ? AND status IN ('PENDING','APPROVED')
-   AND start_date <= ? AND end_date >= ? LIMIT 1`,
+   AND start_date <= ? AND end_date >= ? AND id <> ? LIMIT 1`,
 );
+const findOverlap = (userId, leave, excludeId = 0) =>
+  overlappingLeaves.get(userId, leave.end_date, leave.start_date, excludeId);
 const setStatus = db.prepare(
   `UPDATE leaves SET status = ?, decided_by = ?, decided_ts = ?, admin_note = ? WHERE id = ?`,
 );
@@ -80,14 +82,27 @@ function checkShortDays(userId, leave) {
   }
 }
 
+function employeeEditThrough(leave) {
+  const lastDay = leave.kind === 'HALF' ? leave.start_date : leave.end_date;
+  return DateTime.fromISO(lastDay, { zone: ZONE }).plus({ days: 1 }).toISODate();
+}
+
 function employeeLeaveHistory(userId, month) {
   const current = syncBalance(userId);
   const balances =
     require('../requestValidation').month(month) && month !== current.monthly_regular.month
       ? leaveBalances(userId, month + '-01')
       : current;
-  const leaves = present(leavesForUser.all(userId)),
-    today = todayStr();
+  const today = todayStr();
+  const leaves = present(leavesForUser.all(userId)).map((leave) => {
+    if (leave.status !== 'APPROVED') return leave;
+    const employee_edit_through = employeeEditThrough(leave);
+    return {
+      ...leave,
+      employee_edit_through,
+      employee_can_edit: Boolean(employee_edit_through && today <= employee_edit_through),
+    };
+  });
   const activity = { taken_days: 0, upcoming_days: 0, pending_days: 0, pending_requests: 0 };
   for (const leave of leaves) {
     const start = leave.start_date > balances.period.start ? leave.start_date : balances.period.start;
@@ -138,7 +153,7 @@ router.post('/', requireAuth, (req, res) => {
     const created = db
       .transaction(() => {
         checkShortDays(req.user.id, leave);
-        if (overlappingLeaves.get(req.user.id, leave.end_date, leave.start_date))
+        if (findOverlap(req.user.id, leave))
           throw Object.assign(new Error('You already have a leave request covering some of these dates.'), {
             status: 409,
           });
@@ -211,7 +226,7 @@ router.post('/admin', requireAdmin, (req, res) => {
         throw Object.assign(new Error('Choose dates within the employee’s employment period.'), { status: 400 });
       }
       checkShortDays(user.id, leave);
-      const overlap = overlappingLeaves.get(user.id, leave.end_date, leave.start_date);
+      const overlap = findOverlap(user.id, leave);
       if (overlap && req.body.replace_auto_absence === true && leave.start_date === leave.end_date) {
         const existing = getLeave.get(overlap.id);
         if (
@@ -223,7 +238,7 @@ router.post('/admin', requireAdmin, (req, res) => {
           setStatus.run('CANCELLED', req.user.id, now().toMillis(), 'Replaced by admin-recorded leave.', existing.id);
         }
       }
-      if (overlappingLeaves.get(user.id, leave.end_date, leave.start_date)) {
+      if (findOverlap(user.id, leave)) {
         throw Object.assign(new Error(`${user.name} already has a pending or approved leave covering these dates.`), {
           status: 409,
         });
@@ -253,6 +268,111 @@ router.post('/admin', requireAdmin, (req, res) => {
     link: 'leaves',
   });
   res.json({ leave: recordedLeave, balances: syncBalance(user.id) });
+});
+
+// Preview and save share the same restrictions. A replacement ID prevents a
+// second submission from overwriting an edit made against the same original.
+function approvedEdit(req) {
+  const original = getLeave.get(Number(req.params.id));
+  const admin = hasAdminAccess(req);
+  if (!original || (!admin && original.user_id !== req.user.id)) {
+    throw Object.assign(new Error('Leave request not found.'), { status: 404 });
+  }
+  if (original.status !== 'APPROVED') {
+    throw Object.assign(new Error('This leave is no longer an editable approval. Refresh Leave History.'), {
+      status: 409,
+    });
+  }
+  const editThrough = employeeEditThrough(original);
+  if (!admin && (!editThrough || todayStr() > editThrough)) {
+    throw Object.assign(new Error('The edit window has closed. Contact an admin to correct this leave.'), {
+      status: 403,
+    });
+  }
+  const leave = {
+    ...original,
+    ...normalizeLeave(
+      { ...original, ...req.body },
+      {
+        allowPast: true,
+        requireReason: false,
+        allowPaidException: admin || original.category === PAID_EXCEPTION,
+      },
+    ),
+  };
+  const scheduleChanged = ['start_date', 'end_date', 'kind'].some((key) => leave[key] !== original[key]);
+  if (!admin && original.category === PAID_EXCEPTION && (scheduleChanged || leave.category !== original.category)) {
+    throw Object.assign(new Error('An admin must change the dates, duration, or category of a paid leave exception.'), {
+      status: 403,
+    });
+  }
+  if (!admin && leave.start_date < original.start_date && leave.start_date < now().minus({ days: 1 }).toISODate()) {
+    throw Object.assign(new Error('Contact an admin to add leave dates two or more days in the past.'), {
+      status: 403,
+    });
+  }
+  if (scheduleChanged) {
+    const user = getUser.get(original.user_id);
+    const endpoints = [leave.start_date, leave.end_date].map((date) => employmentStatus(user, date));
+    if (endpoints.includes('NOT_EMPLOYED') || (!user.active && endpoints.some(Boolean))) {
+      throw Object.assign(new Error('Choose dates within the employee’s employment period.'), { status: 400 });
+    }
+    checkShortDays(original.user_id, leave);
+    if (findOverlap(original.user_id, leave, original.id)) {
+      throw Object.assign(new Error('Another pending or approved leave overlaps these dates.'), { status: 409 });
+    }
+  }
+  if (scheduleChanged || leave.category !== original.category) assertAvailable(original.user_id, leave, original.id);
+  return { original, leave, admin };
+}
+
+router.post('/:id/edit/preview', requireAuth, require('../requestValidation').validateParams, (req, res) => {
+  try {
+    const { leave } = approvedEdit(req);
+    res.json({ leave: { ...describeLeave(leave), deduction_estimate: estimateDeduction(leave.user_id, leave) } });
+  } catch (e) {
+    return fail(res, e);
+  }
+});
+
+const supersedeLeave = db.prepare("UPDATE leaves SET status='CANCELLED', admin_note=? WHERE id=?");
+const setLeaveNote = db.prepare('UPDATE leaves SET admin_note=? WHERE id=?');
+router.post('/:id/edit', requireAuth, require('../requestValidation').validateParams, (req, res) => {
+  try {
+    const result = db
+      .transaction(() => {
+        const { original, leave, admin } = approvedEdit(req);
+        if (leave.category === PAID_EXCEPTION && !leave.reason) {
+          throw Object.assign(new Error('Enter a reason for the paid leave exception.'), { status: 400 });
+        }
+        const changed = ['start_date', 'end_date', 'kind', 'category', 'reason', 'emergency_type'].some(
+          (key) => leave[key] !== original[key],
+        );
+        if (!changed) return { leave: presentLeave(original), balances: syncBalance(original.user_id) };
+
+        const quote = estimateDeduction(leave.user_id, leave);
+        const id = insertApprovedLeave.run({ ...leave, deduction_quote_json: JSON.stringify(quote) }).lastInsertRowid;
+        const change = `Edited by ${req.user.name} on ${todayStr()}.`;
+        supersedeLeave.run(
+          [original.admin_note, `${change} Replaced by request #${id}.`].filter(Boolean).join(' '),
+          original.id,
+        );
+        setLeaveNote.run(`${change} Replaces request #${original.id}.`, id);
+        const notification = {
+          type: 'LEAVE',
+          title: 'Approved leave updated',
+          body: `${req.user.name} edited approved leave from ${original.start_date}–${original.end_date} to ${leave.start_date}–${leave.end_date} (${CATEGORIES[leave.category]}, ${leave.kind === 'HALF' ? 'half day' : 'full day(s)'}).`,
+          link: 'leaves',
+        };
+        if (admin) notify(leave.user_id, notification);
+        else notifyAdmins(notification);
+        return { leave: presentLeave(getLeave.get(id)), balances: syncBalance(leave.user_id) };
+      })
+      .immediate();
+    res.json(result);
+  } catch (e) {
+    return fail(res, e);
+  }
 });
 
 // Split an approved full-day request without rewriting the original decision.
@@ -293,7 +413,7 @@ router.post('/:id/half-day', requireAdmin, require('../requestValidation').valid
         const auditNote = `Adjusted ${day} to half-day leave.`;
         const updateNote = db.prepare('UPDATE leaves SET admin_note=? WHERE id=?');
         db.prepare("UPDATE leaves SET status='CANCELLED' WHERE id=?").run(original.id);
-        if (overlappingLeaves.get(original.user_id, original.end_date, original.start_date)) {
+        if (findOverlap(original.user_id, original)) {
           throw Object.assign(
             new Error('Another leave request overlaps these dates. Resolve it before adjusting this request.'),
             { status: 409 },
