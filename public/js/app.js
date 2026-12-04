@@ -1490,7 +1490,7 @@
     l.pay_status === 'REVIEW'
       ? 'Needs review'
       : `${l.paid_days ?? l.days} paid / ${l.unpaid_days ?? 0} unpaid${l.deduction_estimate ? (l.deduction_estimate.status === 'AVAILABLE' ? ` · Estimated deduction at request: ${salaryMoney(l.deduction_estimate.total_paise)}` : ' · Deduction estimate unavailable') : ''}${l.deduction_estimate?.version === 1 ? ' · Historical 30-day basis' : l.deduction_estimate && l.deduction_estimate.version < 3 ? ' · Historical estimate before monthly-limit policy' : ''}`;
-  function leavePreviewMarkup(leave, admin = false) {
+  function leavePreviewMarkup(leave, admin = false, editing = false) {
     const estimate = leave.deduction_estimate;
     const available = estimate?.status === 'AVAILABLE';
     const money = (paise) => salaryMoney(paise).replace(/\.00$/, '');
@@ -1501,7 +1501,7 @@
     }
     return `<div class="leave-preview-heading"><strong>${days(leave.days)} total</strong><span>${leave.paid_days} paid · ${leave.unpaid_days} unpaid${leave.non_working_days ? ` · ${leave.non_working_days} non-working` : ''}</span></div>
       <div class="leave-preview-deduction"><span>Estimated deduction</span><strong>${available ? money(estimate.total_paise) : 'Unavailable'}</strong></div>
-      ${!available ? `<p class="leave-preview-note">${admin ? 'Add the employee’s salary' : 'Ask an admin to add your salary'} to see the amount. You can still ${admin ? 'save this leave' : 'apply'}.</p>` : ''}
+      ${!available ? `<p class="leave-preview-note">${admin ? 'Add the employee’s salary' : 'Ask an admin to add your salary'} to see the amount. You can still ${admin || editing ? 'save this leave' : 'apply'}.</p>` : ''}
       <details class="leave-preview-details"><summary>Calculation &amp; leave rules</summary><div>
         ${available ? estimate.items.map((item) => `<p>${esc(item.month)}: ${money(item.monthly_gross_paise)} ÷ ${item.divisor || estimate.divisor} × ${days(item.unpaid_days)} unpaid</p>`).join('') : '<p>No salary is recorded for some unpaid dates.</p>'}
         <p>Standard leave categories are unpaid on the 1st–12th. From the 13th, regular paid leave is limited to 1.5 scheduled days each month. Additional days are unpaid. Only paid working time uses the leave balance. The monthly allowance resets each month.</p>
@@ -1679,17 +1679,18 @@
     try {
       const { leaves } = await api.get(`/leaves/for/${userId}`);
       $('#lbBody').innerHTML = leaves.length
-        ? `<table><thead><tr><th>Dates</th><th>Type</th><th>Days</th><th>Reason</th><th>Status</th></tr></thead><tbody>
+        ? `<table><thead><tr><th>Dates</th><th>Type</th><th>Days</th><th>Reason</th><th>Status</th><th>Action</th></tr></thead><tbody>
         ${leaves
           .map(
             (
               l,
             ) => `<tr><td>${fmtDate(l.start_date)}${l.end_date !== l.start_date ? ' → ' + fmtDate(l.end_date) : ''}</td>
-          <td>${esc(leaveTypeLabel(l))}<div class="leave-balance-note">${esc(leavePaymentLabel(l))}${l.policy_notes?.map((note) => `<br>${esc(note)}`).join('') || ''}</div></td><td>${l.days}</td><td>${esc(l.reason || '—')}</td><td>${badge(l.status)}</td></tr>`,
+          <td>${esc(leaveTypeLabel(l))}<div class="leave-balance-note">${esc(leavePaymentLabel(l))}${l.policy_notes?.map((note) => `<br>${esc(note)}`).join('') || ''}</div></td><td>${l.days}</td><td>${esc(l.reason || '—')}</td><td>${badge(l.status)}</td><td>${approvedLeaveEditAction(l)}</td></tr>`,
           )
           .join('')}
       </tbody></table>`
         : `<div class="empty">No leave records.</div>`;
+      wireApprovedLeaveEdits($('#lbBody'), leaves, name);
     } catch (e) {
       $('#lbBody').innerHTML = `<div class="empty">${esc(e.message)}</div>`;
     }
@@ -1758,12 +1759,13 @@
           <td>${esc(leaveTypeLabel(l))}${l.non_working_days ? `<div class="leave-balance-note">${l.non_working_days} non-working days</div>` : ''}</td>
           ${l.pay_status === 'REVIEW' ? '<td colspan="2">Needs review</td>' : `<td>${l.paid_days ?? '—'}</td><td>${l.unpaid_days ?? '—'}</td>`}
           <td>${esc(l.reason || '—')}</td><td>${badge(l.status)}</td>
-          <td>${l.status === 'PENDING' ? (isAdmin() ? `<div class="row-actions"><button class="btn btn-primary btn-sm" data-approve="${l.id}">Approve</button><button class="btn btn-danger btn-sm" data-reject="${l.id}">Reject</button></div>` : `<button class="btn btn-ghost btn-sm" data-cancel="${l.id}">Cancel</button>`) : esc(l.admin_note || '—')}${l.deduction_estimate || l.policy_notes?.length ? `<details class="leave-balance-note"><summary>Details</summary>${l.deduction_estimate ? `<div>${esc(leavePaymentLabel(l))}</div>` : ''}${l.policy_notes?.map((note) => `<div>${esc(note)}</div>`).join('') || ''}</details>` : ''}</td></tr>`,
+          <td>${l.status === 'PENDING' ? (isAdmin() ? `<div class="row-actions"><button class="btn btn-primary btn-sm" data-approve="${l.id}">Approve</button><button class="btn btn-danger btn-sm" data-reject="${l.id}">Reject</button></div>` : `<button class="btn btn-ghost btn-sm" data-cancel="${l.id}">Cancel</button>`) : approvedLeaveEditAction(l)}${l.admin_note ? `<div class="leave-balance-note">${esc(l.admin_note)}</div>` : ''}${l.deduction_estimate || l.policy_notes?.length ? `<details class="leave-balance-note"><summary>Details</summary>${l.deduction_estimate ? `<div>${esc(leavePaymentLabel(l))}</div>` : ''}${l.policy_notes?.map((note) => `<div>${esc(note)}</div>`).join('') || ''}</details>` : ''}</td></tr>`,
           )
           .join('')}
         </tbody></table>`
           : '<div class="empty">No leave requests yet.</div>') +
         '</div>';
+      wireApprovedLeaveEdits(host, leaves, user.name);
       host.insertAdjacentHTML('beforeend', '<div class="section" id="employeeShortDays"></div>');
       await loadEmployeeShortDays(user, current);
       wireLeaveApprovals();
@@ -1853,9 +1855,58 @@
     });
   }
 
-  // One preview path for employee requests and admin-recorded leave. Stale
+  function approvedLeaveEditAction(leave) {
+    if (leave.status !== 'APPROVED') return '';
+    if (!isAdmin() && !leave.employee_can_edit) return '<span class="leave-balance-note">Edit window closed</span>';
+    return `<button type="button" class="btn btn-ghost btn-sm" data-edit-leave="${leave.id}">Edit leave</button>`;
+  }
+
+  function wireApprovedLeaveEdits(root, leaves, employeeName) {
+    const byId = new Map(leaves.map((leave) => [String(leave.id), leave]));
+    root.querySelectorAll('[data-edit-leave]').forEach((button) => {
+      button.addEventListener('click', () => openApprovedLeaveEdit(byId.get(button.dataset.editLeave), employeeName));
+    });
+  }
+
+  function openApprovedLeaveEdit(leave, employeeName) {
+    const admin = isAdmin();
+    const locked = !admin && leave.category === 'PAID_EXCEPTION' ? 'disabled' : '';
+    modal(`<h3>Edit approved leave</h3>
+      <p>${admin ? esc(employeeName) : `Editable through ${fmtDate(leave.employee_edit_through)} in the office time zone.`} Changes save as approved.</p>
+      <div class="form-row"><div class="field"><label for="elStart">Start date</label><input id="elStart" type="date" value="${esc(leave.start_date)}" ${locked}></div>
+        <div class="field"><label for="elEnd">End date</label><input id="elEnd" type="date" value="${esc(leave.end_date)}" ${locked}></div></div>
+      <div class="form-row"><div class="field"><label for="elKind">Duration</label><select id="elKind" ${locked}><option value="FULL">Full day(s)</option><option value="HALF">Half day</option></select></div>
+        <div class="field"><label for="elCategory">Leave category</label><select id="elCategory" ${locked}>${leaveCategoryOptions(admin || Boolean(locked))}</select></div></div>
+      <div class="form-row one"><div class="field"><label for="elReason" id="elReasonLabel">Reason (optional)</label><textarea id="elReason" maxlength="500">${esc(leave.reason || '')}</textarea></div></div>
+      <div class="form-row one"><div class="field"><label for="elEmergency">Emergency exception</label><select id="elEmergency"><option value="NONE">None — planned leave</option><option value="HEALTH">Health emergency</option><option value="OTHER">Other emergency</option></select></div></div>
+      <div id="elPreview" class="leave-payment-preview" role="status" aria-live="polite"></div>
+      <div class="modal-actions"><button class="btn btn-ghost" id="mCancel">Cancel</button><button class="btn btn-primary" id="elSave" disabled>Save changes</button></div>`);
+    $('#elKind').value = leave.kind;
+    $('#elCategory').value = LEAVE_CATEGORIES[leave.category] ? leave.category : 'REGULAR';
+    $('#elEmergency').value = leave.emergency_type || 'NONE';
+    const form = wireLeavePreview('el', '#elSave', admin, leave.id);
+    $('#mCancel').addEventListener('click', closeModal);
+    $('#elSave').addEventListener('click', async () => {
+      if (!form.ready()) return;
+      form.saving(true);
+      try {
+        await api.post(`/leaves/${leave.id}/edit`, form.payload());
+        if (form.connected()) closeModal();
+        toast('Approved leave updated');
+        LEAVE_BALANCES = [];
+        await refreshEmployeeLeaveData();
+        if ($('#employeeTeamLeave')?.open) await Promise.all([loadOnLeave(), loadLeaveSummary()]);
+      } catch (e) {
+        toast(e.message, true);
+      } finally {
+        form.saving(false);
+      }
+    });
+  }
+
+  // One preview path for new requests and approved leave edits. Stale
   // responses cannot enable a submit button for a different set of dates.
-  function wireLeavePreview(prefix, buttonSelector, admin = false) {
+  function wireLeavePreview(prefix, buttonSelector, admin = false, editId = null) {
     const start = $('#' + prefix + 'Start'),
       end = $('#' + prefix + 'End');
     const kind = $('#' + prefix + 'Kind'),
@@ -1863,12 +1914,12 @@
     const emergency = $('#' + prefix + 'Emergency');
     const reason = $('#' + prefix + 'Reason'),
       preview = $('#' + prefix + 'Preview');
-    const user = admin ? $('#mlUser') : null,
+    const user = admin && !editId ? $('#mlUser') : null,
       button = $(buttonSelector);
     let valid = false,
       busy = false,
       version = 0;
-    const fixedDate = start.disabled;
+    const fixedEnd = end.disabled;
     const payload = () => ({
       start_date: start.value,
       end_date: kind.value === 'HALF' ? start.value : end.value,
@@ -1876,9 +1927,9 @@
       category: category.value,
       reason: reason.value,
       emergency_type: emergency.value,
-      ...(admin ? { user_id: Number(user.value) } : {}),
+      ...(user ? { user_id: Number(user.value) } : {}),
     });
-    const paidException = () => admin && category.value === 'PAID_EXCEPTION';
+    const paidException = () => category.value === 'PAID_EXCEPTION';
     const ready = () => valid && !busy && (!paidException() || Boolean(reason.value.trim()));
     const updateButton = () => {
       button.disabled = !ready();
@@ -1887,10 +1938,10 @@
       const current = ++version;
       valid = false;
       updateButton();
-      end.disabled = fixedDate || kind.value === 'HALF';
-      if (end.disabled || end.value < start.value) end.value = start.value;
+      end.disabled = fixedEnd || kind.value === 'HALF';
+      if (kind.value === 'HALF' || (!fixedEnd && end.value < start.value)) end.value = start.value;
       const reasonLabel = $('#' + prefix + 'ReasonLabel');
-      if (admin) {
+      if (admin || editId) {
         const required = paidException();
         reasonLabel.textContent = required ? 'Reason (required)' : 'Reason (optional)';
         reason.required = required;
@@ -1906,11 +1957,11 @@
       preview.textContent = 'Checking leave dates and balance…';
       preview.classList.remove('error');
       try {
-        const result = await api.post('/leaves/preview', payload());
+        const result = await api.post(editId ? `/leaves/${editId}/edit/preview` : '/leaves/preview', payload());
         if (current !== version || !preview.isConnected) return;
         valid = true;
         const l = result.leave;
-        preview.innerHTML = leavePreviewMarkup(l, admin);
+        preview.innerHTML = leavePreviewMarkup(l, admin, Boolean(editId));
       } catch (e) {
         if (current === version && preview.isConnected) {
           preview.textContent = e.message;
@@ -1922,7 +1973,7 @@
     [start, end, kind, category, emergency, user]
       .filter(Boolean)
       .forEach((el) => el.addEventListener('change', refresh));
-    if (admin) reason.addEventListener('input', updateButton);
+    if (admin || editId) reason.addEventListener('input', updateButton);
     refresh();
     return {
       payload,
