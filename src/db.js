@@ -323,6 +323,7 @@ CREATE INDEX IF NOT EXISTS idx_reminder_acks_user ON reminder_acks(user_id, day)
     `ALTER TABLE users ADD COLUMN birthday TEXT DEFAULT ''`, // yyyy-mm-dd; only day+month are ever shown
     `ALTER TABLE users ADD COLUMN asana_email TEXT DEFAULT ''`, // override for matching this person in Asana
     `ALTER TABLE holidays ADD COLUMN duration TEXT NOT NULL DEFAULT 'FULL' CHECK(duration IN ('FULL','HALF'))`,
+    `ALTER TABLE leaves ADD COLUMN pay_overrides_json TEXT`,
   ]);
   // Index on the (possibly just-added) client_id column.
   // Security migration: unexpected failures must stop startup, not silently skip revocation.

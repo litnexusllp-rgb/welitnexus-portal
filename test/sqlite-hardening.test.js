@@ -149,7 +149,8 @@ test('real database startup sets WAL and a five-second timeout and can safely re
     assert.equal(db.pragma('journal_mode', { simple: true }), 'wal');
     assert.equal(db.pragma('foreign_keys', { simple: true }), 1);
     const count = db.prepare('SELECT count(*) AS n FROM schema_versions').get().n;
-    assert.equal(count, 19);
+    assert.equal(count, 20);
+    assert.ok(db.pragma('table_info(leaves)').some((column) => column.name === 'pay_overrides_json'));
     db.exec('CREATE TABLE half_days(value REAL); INSERT INTO half_days VALUES(0.5),(0.5),(0.5),(0.5)');
     assert.equal(db.prepare('SELECT sum(value) AS days FROM half_days').get().days, 2);
     db.close();

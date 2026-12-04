@@ -27,6 +27,7 @@
       FIRST_TWELVE: 'Mandatory unpaid leave: 1st–12th',
       MONTHLY_LIMIT: 'Regular leave above the 1.5-day monthly paid limit',
       ANNUAL_LIMIT: 'Annual category entitlement exhausted',
+      ADMIN_UNPAID: 'Marked unpaid by admin',
       SHORT_DAY: 'Additional approved Short Day',
     })[code] || code;
 

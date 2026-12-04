@@ -21,6 +21,7 @@ const {
   assertAvailable,
 } = require('../leavePolicy');
 const { estimateDeduction, savedDeduction } = require('../salaryDeduction');
+const { calendarFrom, scheduledDays, leavePayOverrides, payOverridesInRange } = require('../leaveCalculation');
 
 const router = express.Router();
 router.use((_req, res, next) => {
@@ -53,12 +54,12 @@ const setStatus = db.prepare(
 );
 const getUser = db.prepare(`SELECT * FROM users WHERE id = ?`);
 const presentLeave = (leave) => {
-  const { deduction_quote_json, ...fields } = describeLeave(leave);
+  const { deduction_quote_json, pay_overrides_json, ...fields } = describeLeave(leave);
   return { ...fields, deduction_estimate: savedDeduction(leave) };
 };
 const present = (leaves) =>
   describeLeaves(leaves).map((leave) => {
-    const { deduction_quote_json, ...fields } = leave;
+    const { deduction_quote_json, pay_overrides_json, ...fields } = leave;
     return { ...fields, deduction_estimate: savedDeduction(leave) };
   });
 const fail = (res, e) =>
@@ -202,8 +203,8 @@ router.post('/:id/cancel', require('../requestValidation').validateParams, requi
 // Recorded as already APPROVED and the employee is told.
 // Past dates are allowed here on purpose (recording what already happened).
 const insertApprovedLeave = db.prepare(
-  `INSERT INTO leaves (user_id, start_date, end_date, kind, category, reason, status, days, decided_by, decided_ts, created_ts, emergency_type, deduction_quote_json)
-   VALUES (@user_id, @start_date, @end_date, @kind, @category, @reason, 'APPROVED', @days, @decided_by, @decided_ts, @created_ts, @emergency_type, @deduction_quote_json)`,
+  `INSERT INTO leaves (user_id, start_date, end_date, kind, category, reason, status, days, decided_by, decided_ts, created_ts, emergency_type, deduction_quote_json, pay_overrides_json)
+   VALUES (@user_id, @start_date, @end_date, @kind, @category, @reason, 'APPROVED', @days, @decided_by, @decided_ts, @created_ts, @emergency_type, @deduction_quote_json, @pay_overrides_json)`,
 );
 router.post('/admin', requireAdmin, (req, res) => {
   const user = getUser.get(Number(req.body.user_id));
@@ -250,6 +251,7 @@ router.post('/admin', requireAdmin, (req, res) => {
         decided_by: req.user.id,
         decided_ts: now().toMillis(),
         created_ts: now().toMillis(),
+        pay_overrides_json: null,
         deduction_quote_json: JSON.stringify(estimateDeduction(user.id, leave)),
       }).lastInsertRowid;
       if (req.body.replace_auto_absence === true && leave.start_date === leave.end_date) {
@@ -306,6 +308,13 @@ function approvedEdit(req) {
       status: 403,
     });
   }
+  if (!admin && original.pay_overrides_json && (scheduleChanged || leave.category !== original.category)) {
+    throw Object.assign(
+      new Error('An admin must change the dates, duration, or category of leave with a pay override.'),
+      { status: 403 },
+    );
+  }
+  leave.pay_overrides_json = payOverridesInRange(original, leave);
   if (!admin && leave.start_date < original.start_date && leave.start_date < now().minus({ days: 1 }).toISODate()) {
     throw Object.assign(new Error('Contact an admin to add leave dates two or more days in the past.'), {
       status: 403,
@@ -337,6 +346,54 @@ router.post('/:id/edit/preview', requireAuth, require('../requestValidation').va
 
 const supersedeLeave = db.prepare("UPDATE leaves SET status='CANCELLED', admin_note=? WHERE id=?");
 const setLeaveNote = db.prepare('UPDATE leaves SET admin_note=? WHERE id=?');
+
+const setLeavePay = db.prepare(
+  'UPDATE leaves SET pay_overrides_json=?, deduction_quote_json=?, admin_note=? WHERE id=?',
+);
+router.post('/:id/pay', requireAdmin, require('../requestValidation').validateParams, (req, res) => {
+  const { day, mode } = req.body;
+  if (!require('../requestValidation').day(day) || !['AUTO', 'PAID', 'UNPAID'].includes(mode)) {
+    return res.status(400).json({ error: 'Choose a valid date and leave pay setting.' });
+  }
+  try {
+    const result = db
+      .transaction(() => {
+        const leave = getLeave.get(Number(req.params.id));
+        if (!leave) throw Object.assign(new Error('Leave request not found.'), { status: 404 });
+        const dateLine = describeLeave(leave).date_lines.find((line) => line.date === day);
+        if (leave.status !== 'APPROVED' || !dateLine) {
+          throw Object.assign(
+            new Error('This date is no longer covered by this approved leave. Refresh the calendar.'),
+            { status: 409 },
+          );
+        }
+        if (mode !== 'AUTO' && !scheduledDays(day, calendarFrom(db))) {
+          throw Object.assign(new Error('This date has no scheduled working time.'), { status: 409 });
+        }
+        const overrides = leavePayOverrides(leave);
+        const previous = overrides[day] || 'AUTO';
+        if (mode !== previous) {
+          if (mode === 'AUTO') delete overrides[day];
+          else overrides[day] = mode;
+          leave.pay_overrides_json = Object.keys(overrides).length ? JSON.stringify(overrides) : null;
+          const quote = estimateDeduction(leave.user_id, leave);
+          const note = `Leave pay for ${day}: ${previous} → ${mode} by ${req.user.name} on ${todayStr()}.`;
+          setLeavePay.run(
+            leave.pay_overrides_json,
+            JSON.stringify(quote),
+            [leave.admin_note, note].filter(Boolean).join(' '),
+            leave.id,
+          );
+        }
+        return { leave: presentLeave(getLeave.get(leave.id)), balances: syncBalance(leave.user_id) };
+      })
+      .immediate();
+    res.json(result);
+  } catch (e) {
+    return fail(res, e);
+  }
+});
+
 router.post('/:id/edit', requireAuth, require('../requestValidation').validateParams, (req, res) => {
   try {
     const result = db
@@ -424,6 +481,7 @@ router.post('/:id/half-day', requireAdmin, require('../requestValidation').valid
           const id = insertApprovedLeave.run({
             ...original,
             ...segment,
+            pay_overrides_json: payOverridesInRange(original, segment),
             days: segment.kind === 'HALF' ? 0.5 : inclusiveDays(segment.start_date, segment.end_date),
             decided_by: req.user.id,
             decided_ts: adjustedAt,

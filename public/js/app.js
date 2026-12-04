@@ -1858,7 +1858,11 @@
   function approvedLeaveEditAction(leave) {
     if (leave.status !== 'APPROVED') return '';
     if (!isAdmin() && !leave.employee_can_edit) return '<span class="leave-balance-note">Edit window closed</span>';
-    return `<button type="button" class="btn btn-ghost btn-sm" data-edit-leave="${leave.id}">Edit leave</button>`;
+    const payButton =
+      isAdmin() && leave.date_lines?.some((line) => line.scheduled_days > 0)
+        ? `<button type="button" class="btn btn-ghost btn-sm" data-edit-leave-pay="${leave.id}">Change leave pay</button>`
+        : '';
+    return `<div class="row-actions"><button type="button" class="btn btn-ghost btn-sm" data-edit-leave="${leave.id}">Edit leave</button>${payButton}</div>`;
   }
 
   function wireApprovedLeaveEdits(root, leaves, employeeName) {
@@ -1866,11 +1870,66 @@
     root.querySelectorAll('[data-edit-leave]').forEach((button) => {
       button.addEventListener('click', () => openApprovedLeaveEdit(byId.get(button.dataset.editLeave), employeeName));
     });
+    root.querySelectorAll('[data-edit-leave-pay]').forEach((button) => {
+      button.addEventListener('click', () => {
+        const leave = byId.get(button.dataset.editLeavePay);
+        openLeavePayEditor(leave.id, employeeName, leave.date_lines, async () => {
+          await refreshEmployeeLeaveData();
+          if ($('#employeeTeamLeave')?.open) await Promise.all([loadOnLeave(), loadLeaveSummary()]);
+        });
+      });
+    });
+  }
+
+  function openLeavePayEditor(id, employeeName, dateLines, onDone) {
+    const byDate = new Map(dateLines.filter((line) => line.scheduled_days > 0).map((line) => [line.date, line]));
+    modal(`<h3>Change leave pay</h3>
+      <p><strong>${esc(employeeName)}</strong>${byDate.size === 1 ? ` · ${esc(fmtDate(byDate.keys().next().value))}` : ''}</p>
+      ${byDate.size > 1 ? `<div class="field"><label for="leavePayDate">Leave date</label><select id="leavePayDate">${[...byDate.keys()].map((date) => `<option value="${esc(date)}">${esc(fmtDate(date))}</option>`).join('')}</select></div>` : ''}
+      <p class="page-sub" id="leavePayCurrent"></p>
+      <div class="field"><label for="leavePayMode">Pay treatment</label><select id="leavePayMode">
+        <option value="AUTO">Automatic (leave policy)</option><option value="PAID">Paid leave</option><option value="UNPAID">Unpaid leave</option>
+      </select></div>
+      <p class="page-sub">Paid or unpaid applies to the scheduled leave on this date. Paid time above the automatic allowance is a paid exception. Automatic restores the leave policy calculation.</p>
+      <p id="leavePayError" role="alert"></p>
+      <div class="modal-actions"><button type="button" class="btn btn-ghost" id="leavePayCancel">Cancel</button>
+        <button type="button" class="btn btn-primary" id="leavePaySave">Save pay treatment</button></div>`);
+    const date = $('#leavePayDate');
+    const mode = $('#leavePayMode');
+    const save = $('#leavePaySave');
+    const error = $('#leavePayError');
+    const selected = () => byDate.get(date?.value || byDate.keys().next().value);
+    const update = () => {
+      const line = selected();
+      mode.value = line.pay_override || 'AUTO';
+      $('#leavePayCurrent').textContent = `Current: ${line.paid_days} paid · ${line.unpaid_days} unpaid`;
+    };
+    update();
+    date?.addEventListener('change', update);
+    $('#leavePayCancel').addEventListener('click', closeModal);
+    save.addEventListener('click', async () => {
+      save.disabled = true;
+      error.textContent = '';
+      try {
+        await api.post(`/leaves/${id}/pay`, { day: selected().date, mode: mode.value });
+      } catch (e) {
+        error.textContent = e.message;
+        save.disabled = false;
+        return;
+      }
+      if (save.isConnected) closeModal();
+      toast('Leave pay updated');
+      LEAVE_BALANCES = [];
+      await onDone?.();
+    });
   }
 
   function openApprovedLeaveEdit(leave, employeeName) {
     const admin = isAdmin();
-    const locked = !admin && leave.category === 'PAID_EXCEPTION' ? 'disabled' : '';
+    const locked =
+      !admin && (leave.category === 'PAID_EXCEPTION' || leave.date_lines?.some((line) => line.pay_override))
+        ? 'disabled'
+        : '';
     modal(`<h3>Edit approved leave</h3>
       <p>${admin ? esc(employeeName) : `Editable through ${fmtDate(leave.employee_edit_through)} in the office time zone.`} Changes save as approved.</p>
       <div class="form-row"><div class="field"><label for="elStart">Start date</label><input id="elStart" type="date" value="${esc(leave.start_date)}" ${locked}></div>
@@ -4096,6 +4155,10 @@
     const future = performanceRow?.status === 'FUTURE';
     const explanation = performanceRow?.lateExplanation;
     const existingFullLeave = target && performanceRow?.leaveKind === 'FULL' ? performanceRow.approvedLeave : null;
+    const leavePay =
+      target && performanceRow?.approvedLeave && performanceRow.leavePay?.scheduled_days > 0
+        ? performanceRow.leavePay
+        : null;
     const markedPresent = data.fullDay && !data.coveringLeave;
     const fullDayButton = `<button id="fixWorkedFull" ${!data.canMarkFullDay || markedPresent ? 'disabled' : ''}><strong>Full day</strong><span>${markedPresent ? 'Marked present' : 'Mark present'}</span></button>`;
     const punchControls = future
@@ -4173,6 +4236,17 @@
       }
       ${target && punchControls ? `<details class="date-punch-details"><summary>Time punches and corrections</summary>${punchControls}</details>` : punchControls}
       <div class="modal-actions"><button class="btn btn-primary" id="fixDone">Done</button></div>`;
+    if (leavePay) {
+      body
+        .querySelector('.date-action-tabs')
+        .insertAdjacentHTML(
+          'beforeend',
+          '<button id="fixLeavePay"><strong>Leave pay</strong><span>Automatic, paid, or unpaid</span></button>',
+        );
+      $('#fixLeavePay').addEventListener('click', () =>
+        openLeavePayEditor(performanceRow.approvedLeave.id, data.user.name, [leavePay], onDone),
+      );
+    }
 
     async function saveDateAction(button, endpoint, payload, message) {
       button.disabled = true;

@@ -161,7 +161,7 @@ function renderSalarySlip(report, row) {
         paragraph('Leave deduction calculation', { size: 11, bold: true });
         for (const item of row.deduction_lines) {
           paragraph(
-            `${money(item.monthly_gross_paise)} / ${report.divisor} calendar days x ${dayCount(item.unpaid_days)} unpaid\nLeave dates: ${item.date_details ? item.date_details.map((d) => `${date(d.date)} (${d.unpaid_days} day; ${d.reasons.includes('SHORT_DAY') ? 'additional Short Day' : d.reasons.includes('FIRST_TWELVE') ? '1st-12th' : d.reasons.includes('MONTHLY_LIMIT') ? 'monthly paid limit' : 'annual entitlement'})`).join(', ') : item.dates.map(date).join(', ')}`,
+            `${money(item.monthly_gross_paise)} / ${report.divisor} calendar days x ${dayCount(item.unpaid_days)} unpaid\nLeave dates: ${item.date_details ? item.date_details.map((d) => `${date(d.date)} (${d.unpaid_days} day; ${d.reasons.includes('ADMIN_UNPAID') ? 'admin pay override' : d.reasons.includes('SHORT_DAY') ? 'additional Short Day' : d.reasons.includes('FIRST_TWELVE') ? '1st-12th' : d.reasons.includes('MONTHLY_LIMIT') ? 'monthly paid limit' : 'annual entitlement'})`).join(', ') : item.dates.map(date).join(', ')}`,
             { size: 9, color: muted },
           );
         }

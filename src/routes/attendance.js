@@ -5,7 +5,7 @@ const { db } = require('../db');
 const { requireAuth, requireAdmin } = require('../auth');
 const { now, DateTime, attendanceToday, inclusiveDays, ZONE } = require('../time');
 const { day: validDay } = require('../requestValidation');
-const { calendarFrom, scheduledDays } = require('../leaveCalculation');
+const { calendarFrom, scheduledDays, payOverridesInRange } = require('../leaveCalculation');
 const { employmentStatus } = require('../employment');
 const { syncBalance } = require('../leavePolicy');
 const { summarize } = require('../compute');
@@ -48,7 +48,7 @@ const getLateNormalOverride = db.prepare(
   `SELECT ignore_late, full_day FROM attendance_day_overrides WHERE user_id = ? AND day = ?`,
 );
 const leaveOnDay = db.prepare(
-  `SELECT id, start_date, end_date, kind, admin_note FROM leaves
+  `SELECT id, start_date, end_date, kind, admin_note, pay_overrides_json FROM leaves
    WHERE user_id=? AND status IN ('PENDING','APPROVED') AND start_date<=? AND end_date>=?
    AND (kind<>'HALF' OR start_date=?) ORDER BY id`,
 );
@@ -257,8 +257,8 @@ router.post('/admin/late-normal', requireAdmin, (req, res) => {
 
 const continueLeave = db.prepare(
   `INSERT INTO leaves (user_id, start_date, end_date, kind, category, reason, status, days, decided_by,
-    decided_ts, admin_note, created_ts, emergency_type)
-   SELECT user_id, ?, ?, kind, category, reason, status, ?, decided_by, decided_ts, ?, created_ts, emergency_type
+    decided_ts, admin_note, created_ts, emergency_type, pay_overrides_json)
+   SELECT user_id, ?, ?, kind, category, reason, status, ?, decided_by, decided_ts, ?, created_ts, emergency_type, ?
    FROM leaves WHERE id=?`,
 );
 const cancelLeave = db.prepare("UPDATE leaves SET status='CANCELLED', admin_note=? WHERE id=?");
@@ -278,6 +278,7 @@ function removeLeaveDate(leave, day, actor) {
         end,
         inclusiveDays(start, end),
         [leave.admin_note, `Remaining dates from leave #${leave.id}.`].filter(Boolean).join(' '),
+        payOverridesInRange(leave, { start_date: start, end_date: end, kind: leave.kind }),
         leave.id,
       ).lastInsertRowid,
   );
