@@ -1496,8 +1496,9 @@
     const money = (paise) => salaryMoney(paise).replace(/\.00$/, '');
     const days = (n) => `${n} ${n === 1 ? 'day' : 'days'}`;
     if (leave.category === 'PAID_EXCEPTION') {
+      const workDate = leave.date_lines?.find((line) => line.compensated_work_date)?.compensated_work_date;
       return `<div class="leave-preview-heading"><strong>${days(leave.paid_days)} of paid leave</strong><span>No salary deduction</span></div>
-        <p class="leave-preview-note">The employee keeps their full leave balance. Only scheduled working time is covered.</p>`;
+        <p class="leave-preview-note">${workDate ? `Compensates for work on ${esc(fmtDate(workDate))}. ` : ''}The employee keeps their full leave balance. Only scheduled working time is covered.</p>`;
     }
     return `<div class="leave-preview-heading"><strong>${days(leave.days)} total</strong><span>${leave.paid_days} paid · ${leave.unpaid_days} unpaid${leave.non_working_days ? ` · ${leave.non_working_days} non-working` : ''}</span></div>
       <div class="leave-preview-deduction"><span>Estimated deduction</span><strong>${available ? money(estimate.total_paise) : 'Unavailable'}</strong></div>
@@ -1618,6 +1619,7 @@
       <div class="form-row"><div class="field"><label>Employee</label><select id="mlUser" ${locked}>${choices.map((u) => `<option value="${u.id}">${esc(u.name)}</option>`).join('')}</select></div>
         <div class="field"><label>Duration</label><select id="mlKind" ${locked}><option value="FULL">Full day(s)</option><option value="HALF">Half day</option></select></div></div>
       <div class="form-row one"><div class="field"><label for="mlCategory">Leave category</label><select id="mlCategory">${leaveCategoryOptions(true)}</select></div></div>
+      <div class="form-row one"><div class="field" id="mlWorkDateField" hidden><label for="mlWorkDate">Date worked (optional)</label><input type="date" id="mlWorkDate"><p class="page-sub">Link a single leave date to a day the employee worked, including Saturday or Sunday.</p></div></div>
       <div class="form-row"><div class="field"><label>Start date</label><input type="date" id="mlStart" value="${esc(date)}" ${locked}></div>
         <div class="field"><label>End date</label><input type="date" id="mlEnd" value="${esc(date)}" ${locked}></div></div>
       <div class="form-row one"><div class="field"><label for="mlReason" id="mlReasonLabel">Reason (optional)</label><input id="mlReason" maxlength="500" placeholder="e.g. Called in sick"></div></div>
@@ -1890,28 +1892,41 @@
       <div class="field"><label for="leavePayMode">Pay treatment</label><select id="leavePayMode">
         <option value="AUTO">Automatic (leave policy)</option><option value="PAID">Paid leave</option><option value="UNPAID">Unpaid leave</option>
       </select></div>
-      <p class="page-sub">Paid or unpaid applies to the scheduled leave on this date. Paid time above the automatic allowance is a paid exception. Automatic restores the leave policy calculation.</p>
+      <div class="field" id="leavePayWorkField" hidden><label for="leavePayWorkDate">Date worked (optional)</label><input type="date" id="leavePayWorkDate">
+        <p class="page-sub">Link to a day the employee worked. This covers the leave without a salary deduction or a leave balance charge.</p></div>
+      <p class="page-sub">Automatic restores the leave policy calculation.</p>
       <p id="leavePayError" role="alert"></p>
       <div class="modal-actions"><button type="button" class="btn btn-ghost" id="leavePayCancel">Cancel</button>
         <button type="button" class="btn btn-primary" id="leavePaySave">Save pay treatment</button></div>`);
     const date = $('#leavePayDate');
     const mode = $('#leavePayMode');
+    const workDate = $('#leavePayWorkDate');
     const save = $('#leavePaySave');
     const error = $('#leavePayError');
     const selected = () => byDate.get(date?.value || byDate.keys().next().value);
+    const toggleWorkDate = () => {
+      $('#leavePayWorkField').hidden = mode.value !== 'PAID';
+    };
     const update = () => {
       const line = selected();
       mode.value = line.pay_override || 'AUTO';
+      workDate.value = line.compensated_work_date || '';
+      toggleWorkDate();
       $('#leavePayCurrent').textContent = `Current: ${line.paid_days} paid · ${line.unpaid_days} unpaid`;
     };
     update();
     date?.addEventListener('change', update);
+    mode.addEventListener('change', toggleWorkDate);
     $('#leavePayCancel').addEventListener('click', closeModal);
     save.addEventListener('click', async () => {
       save.disabled = true;
       error.textContent = '';
       try {
-        await api.post(`/leaves/${id}/pay`, { day: selected().date, mode: mode.value });
+        await api.post(`/leaves/${id}/pay`, {
+          day: selected().date,
+          mode: mode.value,
+          work_date: mode.value === 'PAID' ? workDate.value : '',
+        });
       } catch (e) {
         error.textContent = e.message;
         save.disabled = false;
@@ -2007,6 +2022,7 @@
     const emergency = $('#' + prefix + 'Emergency');
     const reason = $('#' + prefix + 'Reason'),
       preview = $('#' + prefix + 'Preview');
+    const workDate = $('#' + prefix + 'WorkDate');
     const user = admin && !editId ? $('#mlUser') : null,
       button = $(buttonSelector);
     let valid = false,
@@ -2021,6 +2037,7 @@
       reason: reason.value,
       emergency_type: emergency.value,
       ...(user ? { user_id: Number(user.value) } : {}),
+      ...(workDate && paidException() ? { work_date: workDate.value } : {}),
     });
     const paidException = () => category.value === 'PAID_EXCEPTION';
     const ready = () => valid && !busy && (!paidException() || Boolean(reason.value.trim()));
@@ -2032,6 +2049,7 @@
       valid = false;
       updateButton();
       end.disabled = fixedEnd || kind.value === 'HALF';
+      if (workDate) $('#' + prefix + 'WorkDateField').hidden = !paidException();
       if (kind.value === 'HALF' || (!fixedEnd && end.value < start.value)) end.value = start.value;
       const reasonLabel = $('#' + prefix + 'ReasonLabel');
       if (admin || editId) {
@@ -2063,7 +2081,7 @@
       }
       if (current === version) updateButton();
     };
-    [start, end, kind, category, emergency, user]
+    [start, end, kind, category, emergency, user, workDate]
       .filter(Boolean)
       .forEach((el) => el.addEventListener('change', refresh));
     if (admin || editId) reason.addEventListener('input', updateButton);
