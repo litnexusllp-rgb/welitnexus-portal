@@ -8,6 +8,7 @@ const {
   ENTITLEMENT,
   MONTHLY_REGULAR,
   PAID_EXCEPTION,
+  bucketFor,
   periodFor: leavePeriod,
   calendarFrom,
   scheduledDays,
@@ -98,48 +99,65 @@ function balances(userId, date = todayStr(), excludeRequestId = null) {
   const buckets = Object.fromEntries(
     Object.entries(ENTITLEMENT).map(([key, entitlement]) => [
       key,
-      { entitlement, used: 0, pending: 0, remaining: entitlement, available: entitlement },
+      { entitlement, taken: 0, upcoming: 0, used: 0, pending: 0, remaining: entitlement, available: entitlement },
     ]),
   );
   const { leaves, ledger } = calculationFor(userId, null, excludeRequestId);
-  let monthUsed = 0,
-    monthPending = 0;
+  const today = todayStr();
+  const month = date.slice(0, 7);
+  const monthlyLimit = month < EFFECTIVE.slice(0, 7) ? null : MONTHLY_REGULAR;
+  let monthTaken = 0,
+    monthUpcoming = 0,
+    monthPending = 0,
+    paidOutsideBalance = 0;
   const short_day = { paid_days: 0, unpaid_days: 0 };
   for (const leave of leaves) {
-    if (leave.id === excludeRequestId) continue;
     const calculated = ledger.get(leave);
+    const bucket = buckets[bucketFor(calculated.category)];
     for (const line of calculated.date_lines) {
-      if (line.date.slice(0, 7) === date.slice(0, 7) && calculated.category === 'REGULAR') {
-        if (leave.status === 'APPROVED') monthUsed += line.charged_days ?? line.paid_days;
-        else monthPending += line.paid_days;
+      const approved = leave.status === 'APPROVED';
+      const taken = line.date <= today;
+      const charge = line.charged_days;
+      if (line.date >= period.start && line.date <= period.end) {
+        bucket[approved ? (taken ? 'taken' : 'upcoming') : 'pending'] += charge;
+        if (approved) paidOutsideBalance += line.paid_days - charge;
+      }
+      if (line.date.startsWith(month) && calculated.category === 'REGULAR') {
+        if (!approved) monthPending += charge;
+        else if (taken) monthTaken += charge;
+        else monthUpcoming += charge;
         if (leave.source === 'SHORT_DAY') {
           short_day.paid_days += line.paid_days;
           short_day.unpaid_days += line.unpaid_days;
         }
       }
     }
-    for (const c of calculated.charges) {
-      if (c.period !== period.start) continue;
-      buckets[c.bucket][leave.status === 'APPROVED' ? 'used' : 'pending'] += c.days;
-    }
   }
   for (const b of Object.values(buckets)) {
-    b.remaining = b.entitlement - b.used;
-    b.available = b.remaining - b.pending;
+    b.used = b.taken + b.upcoming;
+    b.remaining = Math.max(0, b.entitlement - b.used);
+    b.available = Math.max(0, b.remaining - b.pending);
   }
   const total = (key) => Object.values(buckets).reduce((n, b) => n + b[key], 0);
+  const monthUsed = monthTaken + monthUpcoming;
+  const monthHeadroom = monthlyLimit === null ? Infinity : Math.max(0, monthlyLimit - monthUsed);
   return {
     short_day,
     monthly_regular: {
-      month: date.slice(0, 7),
-      limit: MONTHLY_REGULAR,
+      month,
+      limit: monthlyLimit,
+      taken: monthTaken,
+      upcoming: monthUpcoming,
       used: monthUsed,
       pending: monthPending,
-      remaining: Math.max(0, MONTHLY_REGULAR - monthUsed),
-      available: Math.max(0, MONTHLY_REGULAR - monthUsed - monthPending),
+      remaining: Math.min(monthHeadroom, buckets.regular.remaining),
+      available: Math.min(Math.max(0, monthHeadroom - monthPending), buckets.regular.available),
     },
     period,
     buckets,
+    taken: total('taken'),
+    upcoming: total('upcoming'),
+    paid_outside_balance: paidOutsideBalance,
     balance: total('remaining'),
     pending: total('pending'),
     available: total('available'),

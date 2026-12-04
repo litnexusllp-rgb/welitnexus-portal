@@ -621,20 +621,9 @@ const activeUsersForLeave = db.prepare(
   `SELECT id, name, department, leave_balance FROM users WHERE active = 1 AND role = 'EMPLOYEE' ORDER BY name COLLATE NOCASE`,
 );
 const approvedOverlap = db.prepare(
-  `SELECT user_id, start_date, end_date, kind FROM leaves
+  `SELECT * FROM leaves
    WHERE status = 'APPROVED' AND start_date <= ? AND end_date >= ?`,
 );
-// Sum approved leave days that fall within [winStart, winEnd], clipped to it.
-function takenInWindow(winStart, winEnd) {
-  const m = {};
-  for (const l of approvedOverlap.all(winEnd, winStart)) {
-    const s = l.start_date < winStart ? winStart : l.start_date;
-    const e = l.end_date > winEnd ? winEnd : l.end_date;
-    const d = l.kind === 'HALF' ? 0.5 : inclusiveDays(s, e);
-    m[l.user_id] = (m[l.user_id] || 0) + d;
-  }
-  return m;
-}
 router.get(
   '/summary',
   requireAdmin,
@@ -643,9 +632,15 @@ router.get(
     const today = todayStr();
     const win0 = now().minus({ days: 29 }).toFormat('yyyy-LL-dd');
     const yearStart = now().startOf('year').toFormat('yyyy-LL-dd');
-    const yearEnd = now().endOf('year').toFormat('yyyy-LL-dd');
-    const taken30 = takenInWindow(win0, today);
-    const takenYear = takenInWindow(yearStart, yearEnd);
+    const taken30 = {};
+    const takenYear = {};
+    for (const leave of describeLeaves(approvedOverlap.all(today, win0 < yearStart ? win0 : yearStart))) {
+      for (const line of leave.date_lines) {
+        if (line.date > today) continue;
+        if (line.date >= win0) taken30[leave.user_id] = (taken30[leave.user_id] || 0) + line.scheduled_days;
+        if (line.date >= yearStart) takenYear[leave.user_id] = (takenYear[leave.user_id] || 0) + line.scheduled_days;
+      }
+    }
     const rows = activeUsersForLeave.all().map((u) => ({
       id: u.id,
       name: u.name,
