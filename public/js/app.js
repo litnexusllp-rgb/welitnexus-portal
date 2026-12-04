@@ -1518,7 +1518,7 @@
       ['Birthday / anniversary', b.buckets.special],
     ];
     const annualRow = (label, balance) =>
-      `<tr><th scope="row">${label}</th>${['entitlement', 'used', 'pending', 'available'].map((key) => `<td class="leave-value">${balance[key]}</td>`).join('')}</tr>`;
+      `<tr><th scope="row">${label}</th>${['entitlement', 'taken', 'upcoming', 'pending', 'available'].map((key) => `<td class="leave-value">${balance[key]}</td>`).join('')}</tr>`;
     const monthly = b.monthly_regular;
     const monthLabel = new Date(monthly.month + '-01T00:00:00').toLocaleDateString(undefined, {
       month: 'long',
@@ -1527,29 +1527,31 @@
     return `<section class="leave-balance-panel" aria-label="Leave balances">
       <div class="leave-annual-summary">
         <h3>Annual paid leave balance</h3>
-        <p class="leave-annual-number"><strong>${b.balance}</strong> of ${b.entitlement} days remaining</p>
-        <p>${b.pending} days reserved for pending requests · Resets ${esc(fmtDate(b.period.nextReset))}</p>
+        <p class="leave-annual-number"><strong>${b.available}</strong> of ${b.entitlement} days available after reservations</p>
+        <p>${b.taken} used · ${b.upcoming} reserved for approved upcoming leave · ${b.pending} held for pending requests · Resets ${esc(fmtDate(b.period.nextReset))}</p>
       </div>
       <div class="leave-calculations">
         <div class="leave-calculation leave-table-wrap"><table class="leave-annual-table">
           <caption>Annual calculation · days</caption>
-          <thead><tr><th scope="col">Leave type</th><th scope="col">Granted</th><th scope="col">Approved</th><th scope="col">Pending</th><th scope="col">Available</th></tr></thead>
+          <thead><tr><th scope="col">Leave type</th><th scope="col">Granted</th><th scope="col">Used</th><th scope="col">Upcoming</th><th scope="col">Pending</th><th scope="col">Available</th></tr></thead>
           <tbody>${categories.map(([label, balance]) => annualRow(label, balance)).join('')}</tbody>
-          <tfoot>${annualRow('Total', { entitlement: b.entitlement, used: b.entitlement - b.balance, pending: b.pending, available: b.available })}</tfoot>
+          <tfoot>${annualRow('Total', b)}</tfoot>
         </table></div>
         <div class="leave-calculation leave-table-wrap"><table>
           <caption>Regular paid leave · ${esc(monthLabel)}</caption>
           <thead><tr><th scope="col">Calculation</th><th scope="col" class="leave-value">Days</th></tr></thead>
           <tbody>
-            <tr><th scope="row">Monthly limit</th><td class="leave-value">${monthly.limit}</td></tr>
-            <tr><th scope="row">Approved paid days</th><td class="leave-value">${monthly.used}</td></tr>
+            <tr><th scope="row">Monthly limit</th><td class="leave-value">${monthly.limit ?? '—'}</td></tr>
+            <tr><th scope="row">Used from balance</th><td class="leave-value">${monthly.taken}</td></tr>
+            <tr><th scope="row">Reserved for approved upcoming leave</th><td class="leave-value">${monthly.upcoming}</td></tr>
             <tr><th scope="row">Reserved for pending requests</th><td class="leave-value">${monthly.pending}</td></tr>
           </tbody>
           <tfoot><tr><th scope="row">Available this month</th><td class="leave-value">${monthly.available}</td></tr></tfoot>
         </table></div>
       </div>
-      <p class="page-sub">Available = allowance minus approved days and pending reservations. Regular paid leave also has a monthly limit.${b.short_day?.paid_days ? ' Approved regular days include paid Short Day charges.' : ''}</p>
-      ${activity ? `<p class="page-sub">This leave year · ${activity.taken_days} days taken · ${activity.upcoming_days} upcoming · ${activity.pending_requests} requests pending</p>` : ''}
+      <p class="page-sub">Monthly availability is limited by both the monthly allowance and the annual regular leave balance.${b.short_day?.paid_days ? ' Regular leave usage includes paid Short Day charges.' : ''}</p>
+      ${b.paid_outside_balance ? `<p class="page-sub"><strong>${b.paid_outside_balance} paid days</strong> covered by pay overrides or paid exceptions outside the allowance.</p>` : ''}
+      ${activity ? `<p class="page-sub">All leave this year · ${activity.taken_days} days taken · ${activity.upcoming_days} upcoming · ${activity.pending_requests} requests pending</p>` : ''}
       ${leavePolicyMarkup()}
     </section>`;
   }
@@ -1655,14 +1657,14 @@
       if (!el) return;
       el.innerHTML = rows.length
         ? `<p class="page-sub" style="margin:0 0 10px;">Click a row to see that employee's leave history.</p>
-        <div class="table-wrap"><table><thead><tr><th>Employee</th><th>Department</th><th>Annual paid left</th><th>Regular · this month</th><th>Regular · annual</th><th>Flexi</th><th>Birthday / anniversary</th><th>Taken (last 30 days)</th><th>Taken (this year)</th></tr></thead><tbody>
+        <div class="table-wrap"><table><thead><tr><th>Employee</th><th>Department</th><th>Annual available</th><th>Regular · this month</th><th>Regular · annual</th><th>Flexi</th><th>Birthday / anniversary</th><th>Taken (last 30 days)</th><th>Taken (year to date)</th></tr></thead><tbody>
         ${rows
           .map(
             (
               r,
             ) => `<tr style="cursor:pointer;" data-leave-emp="${r.id}" data-leave-name="${esc(r.name)}"><td><strong>${esc(r.name)}</strong></td><td>${esc(r.department || '—')}</td>
-          <td><strong>${r.balance}</strong> ${r.balance === 1 ? 'day' : 'days'}</td>
-          <td>${r.balances.monthly_regular.available} / 1.5</td><td>${r.balances.buckets.regular.remaining}</td><td>${r.balances.buckets.flexi.remaining}</td><td>${r.balances.buckets.special.remaining}</td>
+          <td><strong>${r.balances.available}</strong> ${r.balances.available === 1 ? 'day' : 'days'}</td>
+          <td>${r.balances.monthly_regular.available} / ${r.balances.monthly_regular.limit ?? '—'}</td><td>${r.balances.buckets.regular.available}</td><td>${r.balances.buckets.flexi.available}</td><td>${r.balances.buckets.special.available}</td>
           <td>${daysLabel(r.taken30)}</td><td>${daysLabel(r.takenYear)}</td></tr>`,
           )
           .join('')}
@@ -1752,7 +1754,7 @@
         leaveBalanceMarkup(balances, activity) +
         `<h3>Leave history — ${esc(user.name)}</h3><div class="leave-table-wrap">` +
         (leaves.length
-          ? `<table aria-label="Leave history"><thead><tr><th>Dates</th><th>Type</th><th>Paid days</th><th>Unpaid days</th><th>Reason</th><th>Status</th><th>Action / note</th></tr></thead><tbody>
+          ? `<table aria-label="Leave history"><thead><tr><th>Dates</th><th>Type</th><th>Paid days</th><th>Unpaid days</th><th>Balance charge</th><th>Reason</th><th>Status</th><th>Action / note</th></tr></thead><tbody>
         ${leaves
           .map(
             (
@@ -1760,6 +1762,7 @@
             ) => `<tr><td>${fmtDate(l.start_date)}${l.end_date !== l.start_date ? ' → ' + fmtDate(l.end_date) : ''}</td>
           <td>${esc(leaveTypeLabel(l))}${l.non_working_days ? `<div class="leave-balance-note">${l.non_working_days} non-working days</div>` : ''}</td>
           ${l.pay_status === 'REVIEW' ? '<td colspan="2">Needs review</td>' : `<td>${l.paid_days ?? '—'}</td><td>${l.unpaid_days ?? '—'}</td>`}
+          <td>${['APPROVED', 'PENDING'].includes(l.status) && l.pay_status !== 'REVIEW' ? l.date_lines.reduce((total, line) => total + line.charged_days, 0) : '—'}</td>
           <td>${esc(l.reason || '—')}</td><td>${badge(l.status)}</td>
           <td>${l.status === 'PENDING' ? (isAdmin() ? `<div class="row-actions"><button class="btn btn-primary btn-sm" data-approve="${l.id}">Approve</button><button class="btn btn-danger btn-sm" data-reject="${l.id}">Reject</button></div>` : `<button class="btn btn-ghost btn-sm" data-cancel="${l.id}">Cancel</button>`) : approvedLeaveEditAction(l)}${l.admin_note ? `<div class="leave-balance-note">${esc(l.admin_note)}</div>` : ''}${l.deduction_estimate || l.policy_notes?.length ? `<details class="leave-balance-note"><summary>Details</summary>${l.deduction_estimate ? `<div>${esc(leavePaymentLabel(l))}</div>` : ''}${l.policy_notes?.map((note) => `<div>${esc(note)}</div>`).join('') || ''}</details>` : ''}</td></tr>`,
           )

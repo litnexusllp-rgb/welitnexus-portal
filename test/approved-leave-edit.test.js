@@ -50,9 +50,9 @@ test('approved leave edits and Short Day conversions respect permissions and rec
         .run(employee.id, start, end, status, category, admin.id).lastInsertRowid,
     );
   const get = (id) => db.prepare('SELECT * FROM leaves WHERE id=?').get(id);
-  const request = (user, url, body, method = 'POST', routes = router) =>
+  const request = (user, url, body, method = 'POST', routes = router, query = {}) =>
     new Promise((resolve, reject) => {
-      const req = { method, url, baseUrl: '', body, query: {}, user, adminConsole: user?.role === 'ADMIN' };
+      const req = { method, url, baseUrl: '', body, query, user, adminConsole: user?.role === 'ADMIN' };
       const res = {
         statusCode: 200,
         set() {},
@@ -236,4 +236,49 @@ test('approved leave edits and Short Day conversions respect permissions and rec
     assert.equal((await request(admin, `/${existing}/pay`, { day: '2026-12-02', mode: 'AUTO' })).status, 200);
     assert.equal((await mark({ start_date: '2026-12-17', kind: 'FULL', work_date: sunday })).status, 200);
   });
+
+  await t.test(
+    'leave balances reconcile charges, future reservations, and paid days outside the allowance',
+    async () => {
+      Settings.now = () => Date.parse('2026-12-04T18:00:00+05:30');
+      const person = addUser('Balance', 'EMPLOYEE');
+      const insert = db.prepare(
+        `INSERT INTO leaves(user_id,start_date,end_date,kind,status,category,reason,days,created_ts,pay_overrides_json)
+       VALUES(?,?,?,?,?,?,'Synthetic test',?,0,?)`,
+      );
+      const leave = (date, { end = date, kind = 'FULL', category = 'REGULAR', status = 'APPROVED', pay = null } = {}) =>
+        Number(
+          insert.run(person.id, date, end, kind, status, category, kind === 'HALF' ? 0.5 : 1, pay).lastInsertRowid,
+        );
+      leave('2026-11-07', { end: '2026-11-08' });
+      leave('2026-11-24', { kind: 'HALF' });
+      leave('2026-11-25', { kind: 'HALF' });
+      const adjusted = leave('2026-11-30', { pay: '{"2026-11-30":"PAID"}' });
+      leave('2026-12-04', { kind: 'HALF' });
+      leave('2026-12-21');
+      leave('2026-12-22');
+      leave('2026-12-28', { kind: 'HALF', category: 'FLEXI', status: 'PENDING' });
+
+      const history = await request(admin, `/for/${person.id}`, undefined, 'GET', router, { month: '2026-12' });
+      assert.equal(history.status, 200);
+      const { balances, leaves } = history.body;
+      assert.equal(balances.taken, 1.5);
+      assert.equal(balances.upcoming, 1.5);
+      assert.equal(balances.pending, 0.5);
+      assert.equal(balances.available, 16.5);
+      assert.equal(balances.paid_outside_balance, 0.5);
+      assert.equal(balances.monthly_regular.taken, 0);
+      assert.equal(balances.monthly_regular.upcoming, 1.5);
+      assert.equal(balances.monthly_regular.available, 0);
+      const adjustedLeave = leaves.find((item) => item.id === adjusted);
+      assert.equal(adjustedLeave.paid_days, 1);
+      assert.equal(adjustedLeave.date_lines[0].charged_days, 0.5);
+
+      const { body: summary } = await request(admin, '/summary', undefined, 'GET');
+      const teamRow = summary.rows.find((row) => row.id === person.id);
+      assert.equal(teamRow.taken30, 2.5);
+      assert.equal(teamRow.takenYear, 2.5);
+      assert.equal(teamRow.balances.available, 16.5);
+    },
+  );
 });

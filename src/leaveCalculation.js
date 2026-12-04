@@ -179,9 +179,10 @@ function calculateLeaves(leaves, calendar) {
         scheduled_days: scheduled,
         paid_days: paidDays,
         unpaid_days: unpaidDays,
+        charged_days: chargedDays,
         non_working_days: requested - scheduled,
         unpaid_reason: unpaidDays ? reason : null,
-        ...(payOverride ? { pay_override: payOverride, charged_days: chargedDays } : {}),
+        ...(payOverride ? { pay_override: payOverride } : {}),
         ...(compensatedWorkDate ? { compensated_work_date: compensatedWorkDate } : {}),
       });
       if (leave.kind === 'HALF') break;
