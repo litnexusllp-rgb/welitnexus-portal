@@ -100,51 +100,63 @@ router.get('/', (req, res) => {
     error(res, e);
   }
 });
-function recordShortDay(req, res, admin) {
+function recordShortDay(req, res, admin, convertLeave = false) {
   try {
     if (!admin && req.user.role !== 'EMPLOYEE') fail('Use an employee account to request Short Day time.', 403);
-    const id = admin ? Number(req.body.user_id) : req.user.id;
-    const employee = user(id);
-    if (!employee || employee.role !== 'EMPLOYEE') fail('Employee not found.', 404);
-    const date = String(req.body.date || '');
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !DateTime.fromISO(date, { zone: ZONE }).isValid)
-      fail('Enter a valid date.');
-    const dateOnly = admin && req.body.start_time === undefined && req.body.minutes === undefined;
-    const time = dateOnly ? null : String(req.body.start_time || '');
-    const minutes = dateOnly ? null : Number(req.body.minutes);
-    const timezone = admin ? daySettings(employee, date).timezone : settings(employee).timezone;
-    let startTs = null;
-    if (!dateOnly) {
-      if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) fail('Enter a valid start time.');
-      if (!Number.isInteger(minutes) || minutes < 1 || minutes > 120) fail('Choose between one and 120 minutes.');
-      const start = DateTime.fromISO(`${date}T${time}`, { zone: timezone });
-      if (
-        !start.isValid ||
-        start.toFormat('yyyy-MM-dd HH:mm') !== `${date} ${time}` ||
-        start.getPossibleOffsets().length !== 1
-      )
-        fail('Choose an unambiguous local date/time outside a daylight-saving transition.');
-      if (start.plus({ minutes }).minus({ milliseconds: 1 }).toISODate() !== date)
-        fail('Split Short Day time crossing midnight into separate requests for each date.');
-      startTs = start.toMillis();
-    }
-    const recordedAt = now().toMillis();
-    const past = startTs !== null && startTs <= recordedAt;
-    if (!admin && past) fail('Request Short Day time in advance so management can approve it before it starts.');
-    if (employmentStatus(employee, date)) fail('Confirm employment dates before requesting Short Day time.');
-    if (!scheduledDays(date, calendarFrom(db))) fail('This date has no scheduled working time.');
-    const reason = String(req.body.reason || '')
-      .trim()
-      .slice(0, 500);
     const record = db
       .transaction(() => {
+        const original = convertLeave ? db.prepare('SELECT * FROM leaves WHERE id=?').get(Number(req.params.id)) : null;
+        if (convertLeave && !original) fail('Leave request not found.', 404);
+        if (original && (original.status !== 'APPROVED' || original.start_date !== original.end_date)) {
+          fail(
+            'Only an approved leave covering a single date can be converted. Refresh Leave History to check the request.',
+            409,
+          );
+        }
+        const id = original ? original.user_id : admin ? Number(req.body.user_id) : req.user.id;
+        const employee = user(id);
+        if (!employee || employee.role !== 'EMPLOYEE') fail('Employee not found.', 404);
+        const date = original ? original.start_date : String(req.body.date || '');
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !DateTime.fromISO(date, { zone: ZONE }).isValid)
+          fail('Enter a valid date.');
+        const dateOnly =
+          Boolean(original) || (admin && req.body.start_time === undefined && req.body.minutes === undefined);
+        const time = dateOnly ? null : String(req.body.start_time || '');
+        const minutes = dateOnly ? null : Number(req.body.minutes);
+        const timezone = admin ? daySettings(employee, date).timezone : settings(employee).timezone;
+        let startTs = null;
+        if (!dateOnly) {
+          if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) fail('Enter a valid start time.');
+          if (!Number.isInteger(minutes) || minutes < 1 || minutes > 120) fail('Choose between one and 120 minutes.');
+          const start = DateTime.fromISO(`${date}T${time}`, { zone: timezone });
+          if (
+            !start.isValid ||
+            start.toFormat('yyyy-MM-dd HH:mm') !== `${date} ${time}` ||
+            start.getPossibleOffsets().length !== 1
+          )
+            fail('Choose an unambiguous local date/time outside a daylight-saving transition.');
+          if (start.plus({ minutes }).minus({ milliseconds: 1 }).toISODate() !== date)
+            fail('Split Short Day time crossing midnight into separate requests for each date.');
+          startTs = start.toMillis();
+        }
+        const recordedAt = now().toMillis();
+        const past = startTs !== null && startTs <= recordedAt;
+        if (!admin && past) fail('Request Short Day time in advance so management can approve it before it starts.');
+        if (employmentStatus(employee, date)) fail('Confirm employment dates before requesting Short Day time.');
+        if (!scheduledDays(date, calendarFrom(db))) fail('This date has no scheduled working time.');
+        const reason = String((original ? original.reason : req.body.reason) || '')
+          .trim()
+          .slice(0, 500);
         if (dateOnly) {
           const existing = db
             .prepare(
               "SELECT * FROM short_day_requests WHERE user_id=? AND date=? AND status='APPROVED' ORDER BY id LIMIT 1",
             )
             .get(id, date);
-          if (existing) return existing;
+          if (existing) {
+            if (original) fail('This date already has an approved Short Day.', 409);
+            return existing;
+          }
           if (
             db.prepare("SELECT 1 FROM short_day_requests WHERE user_id=? AND date=? AND status='PENDING'").get(id, date)
           ) {
@@ -159,13 +171,16 @@ function recordShortDay(req, res, admin) {
             .get(id, startTs + minutes * 60000, startTs);
           if (overlapping) fail('An existing Short Day request overlaps this time.', 409);
         }
+        if (original) db.prepare("UPDATE leaves SET status='CANCELLED' WHERE id=?").run(original.id);
         checkLeave(id, date);
         const status = admin ? 'APPROVED' : 'PENDING';
-        const note = admin
-          ? past
-            ? 'Recorded by admin after the start time.'
-            : 'Recorded and approved by admin.'
-          : '';
+        const note = original
+          ? `Converted from approved leave #${original.id} by ${req.user.name}.`
+          : admin
+            ? past
+              ? 'Recorded by admin after the start time.'
+              : 'Recorded and approved by admin.'
+            : '';
         const result = db
           .prepare(
             `INSERT INTO short_day_requests
@@ -190,6 +205,23 @@ function recordShortDay(req, res, admin) {
           resolveLateExplanation(id, date, req.user.id, 'SHORT_DAY', recordedAt);
           syncBalance(id);
         }
+        if (original) {
+          db.prepare('UPDATE leaves SET admin_note=? WHERE id=?').run(
+            [
+              original.admin_note,
+              `Converted to Short Day #${result.lastInsertRowid} by ${req.user.name} on ${todayStr()}.`,
+            ]
+              .filter(Boolean)
+              .join(' '),
+            original.id,
+          );
+          notify(id, {
+            type: 'LEAVE',
+            title: 'Leave converted to Short Day',
+            body: `Your approved leave on ${date} was converted to an approved Short Day by ${req.user.name}.`,
+            link: 'leaves',
+          });
+        }
         return get(result.lastInsertRowid);
       })
       .immediate();
@@ -200,6 +232,9 @@ function recordShortDay(req, res, admin) {
 }
 router.post('/', (req, res) => recordShortDay(req, res, false));
 router.post('/admin', requireAdmin, (req, res) => recordShortDay(req, res, true));
+router.post('/admin/convert-leave/:id', requireAdmin, require('../requestValidation').validateParams, (req, res) =>
+  recordShortDay(req, res, true, true),
+);
 router.post('/:id/cancel', require('../requestValidation').validateParams, (req, res) => {
   try {
     const result = db
