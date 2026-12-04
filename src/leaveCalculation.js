@@ -153,14 +153,14 @@ function calculateLeaves(leaves, calendar) {
         paidDays = Math.min(scheduled, yearlyAvailable, monthlyAvailable);
         if (paidDays < scheduled) reason = monthlyAvailable < scheduled ? 'MONTHLY_LIMIT' : 'ANNUAL_LIMIT';
       }
-      // A paid override covers any unpaid portion as an exception while charging
-      // the same earned allowance the policy would normally allocate.
-      const chargedDays = paidException || compensatedWorkDate || payOverride === 'UNPAID' ? 0 : paidDays;
       if (payOverride === 'PAID') paidDays = scheduled;
       if (payOverride === 'UNPAID') {
         paidDays = 0;
         reason = 'ADMIN_UNPAID';
       }
+      // Management can approve pay beyond the automatic limits. The full paid
+      // duration then uses the applicable allowance, including the extra time.
+      const chargedDays = paidException || compensatedWorkDate ? 0 : paidDays;
       const unpaidDays = scheduled - paidDays;
       if (chargedDays) {
         const key = `${period}:${bucket}`;

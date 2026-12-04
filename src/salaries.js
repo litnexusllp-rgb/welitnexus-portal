@@ -96,6 +96,22 @@ function buildSalaries(db, month = todayStr().slice(0, 7), userId = null) {
         };
         // Preserve existing confirmations for calculations with no new policy charge.
         if (userCharges.length) inputs.short_day_charges = userCharges.map(({ id, start_date }) => [id, start_date]);
+        if (
+          userLeaves.some(
+            (leave) =>
+              leave.category !== 'PAID_EXCEPTION' &&
+              ledger
+                .get(leave)
+                .date_lines.some(
+                  (line) =>
+                    line.date <= period.end &&
+                    line.pay_override === 'PAID' &&
+                    !line.compensated_work_date &&
+                    line.scheduled_days > 0,
+                ),
+          )
+        )
+          inputs.paid_overrides_charge_full_duration = true;
         row.source_fingerprint = createHash('sha256').update(JSON.stringify(inputs)).digest('hex');
         row.calculation_status = row.status;
         row.calculated_salary_to_pay_paise = row.salary_to_pay_paise;

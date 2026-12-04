@@ -1505,7 +1505,7 @@
       ${!available ? `<p class="leave-preview-note">${admin ? 'Add the employee’s salary' : 'Ask an admin to add your salary'} to see the amount. You can still ${admin || editing ? 'save this leave' : 'apply'}.</p>` : ''}
       <details class="leave-preview-details"><summary>Calculation &amp; leave rules</summary><div>
         ${available ? estimate.items.map((item) => `<p>${esc(item.month)}: ${money(item.monthly_gross_paise)} ÷ ${item.divisor || estimate.divisor} × ${days(item.unpaid_days)} unpaid</p>`).join('') : '<p>No salary is recorded for some unpaid dates.</p>'}
-        <p>Standard leave categories are unpaid on the 1st–12th. From the 13th, regular paid leave is limited to 1.5 scheduled days each month. Additional days are unpaid. Only paid working time uses the leave balance. The monthly allowance resets each month.</p>
+        <p>Under the automatic policy, standard leave is unpaid on the 1st–12th. From the 13th, regular paid leave is limited to 1.5 scheduled days each month. Management can approve additional paid leave and charge it to the leave balance. The monthly allowance resets each month.</p>
         <p>Deductions use monthly gross salary effective on each leave date, divided by the actual calendar days in that month. Weekends and full holidays are excluded; a half holiday has only 0.5 working day. Half-day leave uses up to 0.5 scheduled day. The total is rounded once to the nearest paise and is an estimate for payroll review.</p>
         ${leave.policy_notes?.map((note) => `<p>${esc(note)}</p>`).join('') || ''}<p>Flexi leave is available after the 15th. Birthday and anniversary share one paid day. Balances reset every 1 October.</p>
       </div></details>`;
@@ -1541,7 +1541,7 @@
           <caption>Regular paid leave · ${esc(monthLabel)}</caption>
           <thead><tr><th scope="col">Calculation</th><th scope="col" class="leave-value">Days</th></tr></thead>
           <tbody>
-            <tr><th scope="row">Monthly limit</th><td class="leave-value">${monthly.limit ?? '—'}</td></tr>
+            <tr><th scope="row">Automatic monthly limit</th><td class="leave-value">${monthly.limit ?? '—'}</td></tr>
             <tr><th scope="row">Used from balance</th><td class="leave-value">${monthly.taken}</td></tr>
             <tr><th scope="row">Reserved for approved upcoming leave</th><td class="leave-value">${monthly.upcoming}</td></tr>
             <tr><th scope="row">Reserved for pending requests</th><td class="leave-value">${monthly.pending}</td></tr>
@@ -1550,7 +1550,9 @@
         </table></div>
       </div>
       <p class="page-sub">Monthly availability is limited by both the monthly allowance and the annual regular leave balance.${b.short_day?.paid_days ? ' Regular leave usage includes paid Short Day charges.' : ''}</p>
-      ${b.paid_outside_balance ? `<p class="page-sub"><strong>${b.paid_outside_balance} paid days</strong> covered by pay overrides or paid exceptions outside the allowance.</p>` : ''}
+      ${monthly.limit !== null && monthly.used > monthly.limit ? `<p class="page-sub"><strong>${monthly.used - monthly.limit} days</strong> approved above the automatic monthly limit and charged to the annual balance.</p>` : ''}
+      ${b.overdrawn ? `<p class="page-sub"><strong>${b.overdrawn} days</strong> approved above the annual allowance.</p>` : ''}
+      ${b.paid_outside_balance ? `<p class="page-sub"><strong>${b.paid_outside_balance} paid days</strong> covered by paid exceptions or linked compensatory leave.</p>` : ''}
       ${activity ? `<p class="page-sub">All leave this year · ${activity.taken_days} days taken · ${activity.upcoming_days} upcoming · ${activity.pending_requests} requests pending</p>` : ''}
       ${leavePolicyMarkup()}
     </section>`;
@@ -1559,7 +1561,7 @@
     return `<details class="leave-preview-details"><summary>Staff leave policy and payroll rules</summary><div>
       <p><strong>Paid leave:</strong> annual limits are 18 regular, 1 Flexi and 1 shared birthday/anniversary day, reset on 1 October without annual carryover. Regular paid leave is capped at 1.5 scheduled days in each month with no monthly accumulation. Additional regular leave is unpaid. Flexi is available only after the 15th and needs no explanation.</p>
       <p><strong>Unpaid leave</strong> Standard leave categories are unpaid on the 1st–12th. Deductions cover scheduled working time, including published working weekends. Half holidays have 0.5 working day. The daily rate is monthly gross divided by the calendar days in the salary month.</p>
-      <p><strong>Paid leave exceptions</strong> An admin can approve a paid exception with a reason. The employee is paid for the scheduled leave and keeps their leave balance.</p>
+      <p><strong>Management-approved paid leave</strong> Marking standard leave as paid charges the full paid duration to the leave balance. Paid leave exceptions and linked compensatory leave have their own treatment.</p>
       <p><strong>Requests:</strong> apply at least three days ahead unless there is an emergency. For three or more planned scheduled leave days, inform management a month ahead or at least 20 days before; health emergencies are exempt. Management should respond within one business day. Leave adjoining a long weekend or public holiday needs specific approval and may be refused. Half-day leave counts up to 0.5 scheduled day.</p>
       <p><strong>Short Day:</strong> The first approved Short Day each month is free. Each additional approved date charges 0.25 day against regular leave. The 1st–12th and any amount beyond available paid leave are unpaid. Up to two hours can be recorded on each Short Day. Automatic low-hours flags are for review.</p>
       <p><strong>Before payroll:</strong> check dates, scheduled working time, approvals and paid/unpaid treatment. Management must check and explain deductions; ask for attendance or leave errors to be corrected before payroll is processed.</p>
@@ -1897,7 +1899,7 @@
       </select></div>
       <div class="field" id="leavePayWorkField" hidden><label for="leavePayWorkDate">Date worked (optional)</label><input type="date" id="leavePayWorkDate">
         <p class="page-sub">Link to a day the employee worked. This covers the leave without a salary deduction or a leave balance charge.</p></div>
-      <p class="page-sub">Automatic restores the leave policy calculation.</p>
+      <p class="page-sub">Marking standard leave as paid deducts the full paid duration from the leave balance. Automatic restores the leave policy calculation.</p>
       <p id="leavePayError" role="alert"></p>
       <div class="modal-actions"><button type="button" class="btn btn-ghost" id="leavePayCancel">Cancel</button>
         <button type="button" class="btn btn-primary" id="leavePaySave">Save pay treatment</button></div>`);
