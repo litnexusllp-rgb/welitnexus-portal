@@ -413,11 +413,11 @@ const setLeavePay = db.prepare(
   'UPDATE leaves SET pay_overrides_json=?, deduction_quote_json=?, admin_note=? WHERE id=?',
 );
 router.post('/:id/pay', requireAdmin, require('../requestValidation').validateParams, (req, res) => {
-  const { day, mode, work_date: workDate } = req.body;
+  const { day, mode, work_date: requestedWorkDate } = req.body;
   if (
     !validDay(day) ||
     !['AUTO', 'PAID', 'UNPAID'].includes(mode) ||
-    (workDate && (mode !== 'PAID' || !validDay(workDate)))
+    (requestedWorkDate && (mode !== 'PAID' || !validDay(requestedWorkDate)))
   ) {
     return res.status(400).json({ error: 'Choose a valid date and leave pay setting.' });
   }
@@ -438,6 +438,7 @@ router.post('/:id/pay', requireAdmin, require('../requestValidation').validatePa
         }
         const overrides = leavePayOverrides(leave);
         const adjustment = overrides[day];
+        const workDate = mode === 'PAID' && requestedWorkDate === undefined ? adjustment?.work_date : requestedWorkDate;
         const previous = adjustment?.mode || adjustment || 'AUTO';
         if (mode !== previous || (workDate || '') !== (adjustment?.work_date || '')) {
           if (mode === 'AUTO') delete overrides[day];

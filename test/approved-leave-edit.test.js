@@ -230,6 +230,8 @@ test('approved leave edits and Short Day conversions respect permissions and rec
     assert.equal(linked.body.leave.date_lines[0].compensated_work_date, sunday);
     assert.deepEqual(linked.body.leave.charges, []);
     assert.ok(payroll().deduction_paise < beforeAdjustment);
+    const savedAgain = await request(admin, `/${existing}/pay`, { day: '2026-12-02', mode: 'PAID' });
+    assert.equal(savedAgain.body.leave.date_lines[0].compensated_work_date, sunday);
     assert.equal((await mark({ start_date: '2026-12-17', work_date: sunday })).status, 409);
     assert.equal((await request(admin, `/${existing}/pay`, { day: '2026-12-02', mode: 'AUTO' })).status, 200);
     assert.equal((await mark({ start_date: '2026-12-17', kind: 'FULL', work_date: sunday })).status, 200);
