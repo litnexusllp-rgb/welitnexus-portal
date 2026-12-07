@@ -509,6 +509,18 @@ CREATE TABLE IF NOT EXISTS salary_month_review_events (
   changed_ts INTEGER NOT NULL
 );`);
 
+  // Each revision preserves the amount, date and admin who recorded it.
+  db.exec(`CREATE TABLE IF NOT EXISTS salary_month_payments (
+  month TEXT NOT NULL,
+  user_id INTEGER NOT NULL REFERENCES users(id),
+  revision INTEGER NOT NULL CHECK(revision > 0),
+  paid_on TEXT NOT NULL,
+  amount_paise INTEGER NOT NULL CHECK(amount_paise > 0),
+  recorded_by INTEGER NOT NULL REFERENCES users(id),
+  recorded_ts INTEGER NOT NULL,
+  PRIMARY KEY(month, user_id, revision)
+);`);
+
   if (!db.pragma('table_info(achievements)').some((c) => c.name === 'category'))
     db.exec("ALTER TABLE achievements ADD COLUMN category TEXT NOT NULL DEFAULT 'OTHER'");
   db.exec('COMMIT');

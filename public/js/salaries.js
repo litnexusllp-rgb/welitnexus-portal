@@ -103,6 +103,23 @@
       <p class="salary-muted">Salary slips reflect the calculation recorded in the portal and do not confirm payment. Contact an admin if your salary or leave records need updating.</p>`;
   }
 
+  function paymentSummary(payment) {
+    return payment
+      ? `<strong>${money(payment.amount_paise)}</strong><div class="salary-muted">${esc(date(payment.paid_on))}</div>`
+      : '<span class="salary-muted">No payment recorded</span>';
+  }
+
+  function paymentForm(row, month) {
+    return `<form class="salary-resolution" data-salary-payment-form="${row.id}" aria-labelledby="salaryPaymentTitle${row.id}">
+      <strong id="salaryPaymentTitle${row.id}">Salary payment · ${esc(row.name)} · ${esc(month)}</strong>
+      <div class="form-row">
+        <div class="field"><label for="salaryPaidOn${row.id}">Date paid</label><input id="salaryPaidOn${row.id}" type="date" name="paid_on" value="${esc(row.payment?.paid_on)}" required></div>
+        <div class="field"><label for="salaryPaidAmount${row.id}">Amount paid (INR)</label><input id="salaryPaidAmount${row.id}" name="amount" inputmode="decimal" value="${row.payment ? (row.payment.amount_paise / 100).toFixed(2) : ''}" required></div>
+      </div>
+      <div class="row-actions"><button class="btn btn-primary" type="submit">Save payment</button><span class="salary-muted" role="status"></span></div>
+    </form>`;
+  }
+
   function reportHtml(report, { readOnly = false } = {}) {
     if (readOnly) return employeeReportHtml(report);
     const total = report.totals;
@@ -113,7 +130,7 @@
       ${report.rows.length > 1 ? `<p><strong>Salary to pay${total.review ? ' · calculated subtotal' : ''}: ${(total.included ?? total.calculated) ? money(total.salary_to_pay_paise) : '—'}</strong></p>` : ''}
       ${
         report.rows.length
-          ? `<div class="table-wrap salary-table-wrap"><table class="salary-table"><thead><tr><th>Employee</th><th>Monthly gross</th><th>Unpaid leave</th><th>Deduction</th><th>Salary to pay</th><th></th></tr></thead><tbody>
+          ? `<div class="table-wrap salary-table-wrap"><table class="salary-table"><thead><tr><th>Employee</th><th>Monthly gross</th><th>Unpaid leave</th><th>Deduction</th><th>Salary to pay</th><th>Payment recorded</th><th></th></tr></thead><tbody>
         ${report.rows
           .map(
             (
@@ -121,14 +138,16 @@
             ) => `<tr><td><strong>${esc(row.name)}</strong>${row.emp_code ? `<div class="salary-muted">${esc(row.emp_code)}</div>` : ''}${row.pending_requests ? `<div class="salary-muted">${row.pending_requests} pending leave request(s)</div>` : ''}</td>
           <td>${row.monthly_gross_paise === null ? 'Review rates' : money(row.monthly_gross_paise)}</td><td>${days(row.unpaid_leave_days)}</td><td>${money(row.deduction_paise)}</td>
           <td>${row.status !== 'REVIEW' ? `<strong>${money(row.salary_to_pay_paise)}</strong>${row.status === 'REVIEWED' ? '<div><span class="badge b-approved">Reviewed</span></div>' : ''}` : '<span class="badge b-pending">Needs review</span>'}</td>
+          <td><div id="salaryPaymentValue${row.id}">${paymentSummary(row.payment)}</div><button class="btn btn-ghost btn-sm" data-salary-payment-toggle="${row.id}" aria-controls="salaryPayment${row.id}" aria-expanded="false">${row.payment ? 'Edit payment' : 'Record payment'}</button></td>
           <td><button class="btn btn-ghost btn-sm" data-salary-detail="${row.id}" aria-controls="salaryDetail${row.id}" aria-expanded="false">${row.status === 'CALCULATED' ? 'View calculation' : row.status === 'REVIEWED' ? 'Edit review' : 'Resolve review'}</button>${row.salary_slip?.available ? `<a class="btn btn-ghost btn-sm" href="${esc(row.salary_slip.url)}" data-salary-slip="${row.id}" download>Salary slip (PDF)</a>` : ''}</td></tr>
-          <tr id="salaryDetail${row.id}" hidden><td colspan="6">${salarySummary(row)}${calculation(row)}</td></tr>`,
+          <tr id="salaryPayment${row.id}" hidden><td colspan="7">${paymentForm(row, report.month)}</td></tr>
+          <tr id="salaryDetail${row.id}" hidden><td colspan="7">${salarySummary(row)}${calculation(row)}</td></tr>`,
           )
           .join('')}
       </tbody></table></div>`
           : '<div class="empty">No employees were employed during this month.</div>'
       }
-      <p class="salary-muted">Calculated from current salary history and approved leave. Request-time deduction estimates may differ. Refresh after changing salaries or approvals. This page does not record payments.</p>`;
+      <p class="salary-muted">Calculated from current salary history and approved leave. Request-time deduction estimates may differ. Refresh after changing salaries or approvals.</p>`;
   }
 
   function csv(report) {
@@ -137,7 +156,7 @@
       if (/^[\s]*[=+\-@]/.test(text)) text = "'" + text;
       return '"' + text.replace(/"/g, '""') + '"';
     };
-    const amount = (value) => (value === null ? '' : (value / 100).toFixed(2));
+    const amount = (value) => (value == null ? '' : (value / 100).toFixed(2));
     const rows = [
       [
         'Month',
@@ -158,6 +177,7 @@
         'Confirmed at',
         'Calculation note',
         'Calendar days in month',
+        ...(report.employee_view ? [] : ['Date paid', 'Amount paid INR']),
       ],
     ];
     report.rows.forEach((row) =>
@@ -180,6 +200,7 @@
         row.review ? new Date(row.review.reviewed_ts).toISOString() : '',
         row.review?.note || '',
         report.divisor,
+        ...(report.employee_view ? [] : [row.payment?.paid_on, amount(row.payment?.amount_paise)]),
       ]),
     );
     return '\uFEFF' + rows.map((row) => row.map(cell).join(',')).join('\r\n');
@@ -251,6 +272,46 @@
             button.setAttribute('aria-expanded', String(!detail.hidden));
           }),
         );
+        root.querySelectorAll('[data-salary-payment-toggle]').forEach((button) => {
+          const detail = $('#salaryPayment' + button.dataset.salaryPaymentToggle);
+          button.addEventListener('click', () => {
+            detail.hidden = !detail.hidden;
+            button.setAttribute('aria-expanded', String(!detail.hidden));
+            if (!detail.hidden) detail.querySelector('[name="paid_on"]').focus();
+          });
+        });
+        root.querySelectorAll('[data-salary-payment-form]').forEach((form) => {
+          const row = result.rows.find((row) => row.id === Number(form.dataset.salaryPaymentForm));
+          const paidOn = form.querySelector('[name="paid_on"]');
+          const amount = form.querySelector('[name="amount"]');
+          const submit = form.querySelector('button[type="submit"]');
+          const status = form.querySelector('[role="status"]');
+          form.addEventListener('submit', async (event) => {
+            event.preventDefault();
+            if (submit.disabled) return;
+            const payload = {
+              month: result.month,
+              paid_on: paidOn.value,
+              amount: amount.value,
+              expected_revision: row.payment?.revision ?? 0,
+            };
+            submit.disabled = paidOn.disabled = amount.disabled = true;
+            try {
+              status.textContent = 'Saving payment…';
+              const { payment } = await api.post(`/salaries/${row.id}/payment`, payload);
+              if (current !== version || !form.isConnected) return;
+              row.payment = payment;
+              $('#salaryPaymentValue' + row.id).innerHTML = paymentSummary(payment);
+              $(`[data-salary-payment-toggle="${row.id}"]`).textContent = 'Edit payment';
+              amount.value = (payment.amount_paise / 100).toFixed(2);
+              status.textContent = 'Payment saved.';
+            } catch (error) {
+              if (form.isConnected) status.textContent = error.message;
+            } finally {
+              submit.disabled = paidOn.disabled = amount.disabled = false;
+            }
+          });
+        });
         root.querySelectorAll('[data-salary-slip]').forEach((link) =>
           link.addEventListener('click', async (event) => {
             event.preventDefault();
