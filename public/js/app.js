@@ -344,6 +344,7 @@
   }
 
   function showLogin() {
+    window.WorkTime.disconnect();
     $('#loginWrap').style.display = 'grid';
     $('#app').classList.remove('show');
     const admin = isAdminPath();
@@ -721,6 +722,10 @@
   //  VIEWS
   // ====================================================================
   const VIEWS = {};
+  VIEWS.worktime = () => {
+    setMain('Work Time', 'Track work sessions with automatic idle stopping.', '<div id="workTimeRoot"></div>');
+    window.WorkTime.mount($('#workTimeRoot'));
+  };
 
   // Preserve bookmarks and notification destinations after consolidation.
   for (const legacy of ['myperf', 'leaves', 'salaries', 'late-requests']) VIEWS[legacy] = () => navigate(legacy);
