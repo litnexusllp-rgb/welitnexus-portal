@@ -64,7 +64,8 @@ function harness(hash = '#/myperf', admin = false) {
 }
 test('each sidebar section is a native link with a distinct address', () => {
   const h = harness();
-  assert.equal(h.links.length, 19);
+  assert.equal(h.links.length, 20);
+  assert.ok(h.links.some((link) => link.dataset.view === 'worktime'));
   for (const l of h.links) assert.ok(html.includes(`href="#/${l.dataset.view}"`));
   assert.match(app, /navigate\(viewFromAddress\(\), true\)/);
 });

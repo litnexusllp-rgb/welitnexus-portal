@@ -48,6 +48,19 @@ CREATE TABLE IF NOT EXISTS events (
 CREATE INDEX IF NOT EXISTS idx_events_user_day ON events(user_id, day);
 CREATE INDEX IF NOT EXISTS idx_events_day      ON events(day);
 
+CREATE TABLE IF NOT EXISTS work_time_sessions (
+  id                INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id           INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  started_at        INTEGER NOT NULL,
+  last_seen_at      INTEGER NOT NULL,
+  ended_at          INTEGER,
+  stop_reason       TEXT,
+  CHECK (last_seen_at >= started_at),
+  CHECK (ended_at IS NULL OR ended_at >= started_at)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_work_time_open ON work_time_sessions(user_id) WHERE ended_at IS NULL;
+CREATE INDEX IF NOT EXISTS idx_work_time_user_history ON work_time_sessions(user_id, started_at DESC);
+
 CREATE TABLE IF NOT EXISTS event_break_details (
   event_id INTEGER PRIMARY KEY REFERENCES events(id) ON DELETE CASCADE,
   break_type TEXT NOT NULL CHECK(break_type IN ('REGULAR','OTHER','COMPANY_APPROVED')),

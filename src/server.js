@@ -63,6 +63,7 @@ app.use('/api', require('./requestValidation').validateRequest);
 // API routes
 app.use('/api/auth', require('./routes/auth'));
 app.use('/api/attendance', require('./routes/attendance'));
+app.use('/api/work-time', require('./routes/workTime'));
 app.use('/api/leaves', require('./routes/leaves'));
 app.use('/api/holidays', require('./routes/holidays'));
 app.use('/api/short-days', require('./routes/shortDays'));
