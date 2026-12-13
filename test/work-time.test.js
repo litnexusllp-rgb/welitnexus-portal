@@ -26,6 +26,15 @@ test('work timer isolates employee sessions, stops on idle and expires disconnec
   const employee = addUser('Employee', 'EMPLOYEE');
   const colleague = addUser('Colleague', 'EMPLOYEE');
   const admin = addUser('Admin', 'ADMIN');
+  const addClient = db.prepare('INSERT INTO clients(name, approval, parent_id, created_ts) VALUES (?, ?, ?, 0)');
+  const parent = addClient.run('Parent client', 'APPROVED', null).lastInsertRowid;
+  const client = addClient.run('Client file', 'APPROVED', parent).lastInsertRowid;
+  const pending = addClient.run('Pending client', 'PENDING', null).lastInsertRowid;
+  const addTask = db.prepare(
+    'INSERT INTO tasks(title, assignee_id, assigned_by, client_id, created_ts, updated_ts) VALUES (?, ?, ?, ?, 0, 0)',
+  );
+  const assigned = addTask.run('Month-end close', employee.id, admin.id, client).lastInsertRowid;
+  const otherTask = addTask.run('Another employee task', colleague.id, admin.id, client).lastInsertRowid;
   const originalNow = Date.now;
   let now = originalNow();
   Date.now = () => now;
@@ -63,10 +72,18 @@ test('work timer isolates employee sessions, stops on idle and expires disconnec
   assert.deepEqual(attempts.map(({ status }) => status).sort(), [201, 409]);
   const first = attempts.find(({ status }) => status === 201).body.session;
   const { id } = first;
+  assert.equal(first.client_name, null);
+  assert.equal(first.task_title, null);
   const settings = (await request(employee)).body;
   assert.equal(settings.idle_ms, 300_000);
   assert.deepEqual(settings.active, { id });
   assert.equal(settings.team, null);
+  assert.deepEqual(
+    settings.clients.find((entry) => entry.id === client),
+    { id: client, name: 'Parent client / Client file' },
+  );
+  assert.ok(!settings.clients.some((entry) => entry.id === pending));
+  assert.deepEqual(settings.tasks, [{ id: assigned, title: 'Month-end close', client_id: client }]);
   assert.deepEqual((await request(colleague)).body.history, []);
   assert.equal((await request(colleague, '/stop', { id, reason: 'manual' })).status, 404);
   assert.equal((await request(colleague, '/heartbeat', { id })).status, 404);
@@ -88,7 +105,22 @@ test('work timer isolates employee sessions, stops on idle and expires disconnec
   assert.deepEqual((await request(employee, '/stop', { id, reason: 'manual' })).body.session, stopped);
   assert.equal((await request(employee)).body.active, null);
 
-  const second = (await request(employee, '/start', {})).body.session;
+  for (const invalid of [
+    { task_id: otherTask },
+    { client_id: pending },
+    { client_id: parent, task_id: assigned },
+    { task_id: assigned, task_label: 'Conflicting description' },
+    { task_id: assigned, client_label: 'Conflicting name' },
+    { client_label: 'a'.repeat(161) },
+    { task_label: 'y'.repeat(161) },
+  ]) {
+    assert.equal((await request(employee, '/start', invalid)).status, 400);
+  }
+  const second = (await request(employee, '/start', { task_id: assigned })).body.session;
+  assert.equal(second.client_name, 'Parent client / Client file');
+  assert.equal(second.task_title, 'Month-end close');
+  db.prepare('DELETE FROM tasks WHERE id = ?').run(assigned);
+  db.prepare('UPDATE clients SET name = ? WHERE id = ?').run('Renamed file', client);
   now += settings.heartbeat_ms;
   const lastSeen = now;
   await request(employee, '/heartbeat', { id: second.id });
@@ -96,6 +128,20 @@ test('work timer isolates employee sessions, stops on idle and expires disconnec
   const reconnected = (await request(employee, '/heartbeat', { id: second.id })).body.session;
   assert.equal(reconnected.stop_reason, 'disconnected');
   assert.equal(reconnected.ended_at, lastSeen);
-  assert.equal((await request(employee, '/start', {})).status, 201);
+  assert.equal(reconnected.task_title, second.task_title);
+  assert.equal(reconnected.client_name, second.client_name);
+  const reported = (await request(admin, '/', undefined, true)).body.team.find((entry) => entry.id === second.id);
+  assert.equal(reported.task_title, second.task_title);
+  assert.equal(reported.client_name, second.client_name);
+  const custom = await request(employee, '/start', { client_id: parent, task_label: '  Client meeting  ' });
+  assert.equal(custom.status, 201);
+  assert.equal(custom.body.session.client_name, 'Parent client');
+  assert.equal(custom.body.session.task_title, 'Client meeting');
+  await request(employee, '/stop', { id: custom.body.session.id, reason: 'manual' });
+  const typed = await request(employee, '/start', { client_label: '  One-off client ', task_label: 'Review' });
+  assert.equal(typed.status, 201);
+  assert.equal(typed.body.session.client_name, 'One-off client');
+  assert.equal(typed.body.session.task_title, 'Review');
+  assert.equal(db.prepare('SELECT COUNT(*) AS total FROM clients').get().total, 3);
   assert.equal(db.prepare('SELECT COUNT(*) AS total FROM events').get().total, 0);
 });
