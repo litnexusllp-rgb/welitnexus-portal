@@ -536,6 +536,17 @@ CREATE TABLE IF NOT EXISTS salary_month_review_events (
 
   if (!db.pragma('table_info(achievements)').some((c) => c.name === 'category'))
     db.exec("ALTER TABLE achievements ADD COLUMN category TEXT NOT NULL DEFAULT 'OTHER'");
+
+  // Keep the labels that were shown when the session began, even after renames or deletions.
+  const workTimeColumns = new Set(db.pragma('table_info(work_time_sessions)').map((column) => column.name));
+  for (const [name, definition] of [
+    ['client_id', 'INTEGER REFERENCES clients(id) ON DELETE SET NULL'],
+    ['task_id', 'INTEGER REFERENCES tasks(id) ON DELETE SET NULL'],
+    ['client_name', 'TEXT'],
+    ['task_title', 'TEXT'],
+  ]) {
+    if (!workTimeColumns.has(name)) db.exec(`ALTER TABLE work_time_sessions ADD COLUMN ${name} ${definition}`);
+  }
   db.exec('COMMIT');
 } catch (error) {
   try {
