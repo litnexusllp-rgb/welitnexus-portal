@@ -1,0 +1,50 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LIT Nexus · Correspondence</title>
+<style>
+*{box-sizing:border-box}body{margin:0;display:grid;grid-template-columns:280px 1fr;background:#f5f7fa;color:#162c44;font:15px/1.5 system-ui}
+aside{background:#112842;color:white;padding:24px 16px;height:100vh;position:sticky;top:0;overflow:auto}
+h2{margin:0 8px 22px;font-size:20px}b{color:#60ddc7}h3{font-size:11px;letter-spacing:1.3px;text-transform:uppercase;margin:23px 9px 7px;color:#acc6da}
+input,button{font:inherit;padding:8px 11px;border:1px solid #dae3ea;border-radius:7px;background:white;color:inherit;min-width:0}
+button{cursor:pointer}button:hover{border-color:#159780}aside button{display:block;border:0;text-align:left;width:100%;background:transparent;overflow-wrap:anywhere;font-size:14px}
+aside button:hover,aside button.active,button.primary{background:#08796e;color:white}
+main{padding:30px 4vw;min-width:0}h1{font-size:26px;margin:8px 0 20px;overflow-wrap:anywhere}form,footer{display:flex;gap:8px;flex-wrap:wrap;align-items:center}#q{flex:1 1 240px}#author{width:135px}
+small,label,time{font-size:13px;color:#50697e}article{background:white;border:1px solid #e3eaf0;padding:16px 20px;margin:10px 0;border-radius:10px;overflow-wrap:anywhere}p{white-space:pre-wrap;margin:8px 0}article button{color:#08796e;border:0;padding:0;font-size:13px}time{float:right}#note{margin:20px 0 10px}
+@media(max-width:760px){body{display:block}aside{position:static;height:210px}main{padding:16px}}
+</style>
+<aside><a style="color:white" href="/admin">← Admin console</a><h2><b>LIT</b> Slack Archive</h2><input id="filter" placeholder="Find a conversation"><nav></nav></aside>
+<main><details id="setup"><summary style="cursor:pointer;color:#086b65">Slack connection</summary>
+<article><strong>Connect your business Slack account</strong>
+<p>Use the same email as your EMS login. This saves accessible public and private channels, group chats, DMs and threads daily. Messages may remain after Slack deletes them. Only your signed-in admin account can search this copy. File contents are excluded.</p>
+<p>In <a href="https://api.slack.com/apps" target="_blank" rel="noreferrer">Slack Apps</a>, create an app from the manifest below, install it in your approved workspace and copy the User OAuth Token from OAuth &amp; Permissions.</p>
+<textarea aria-label="Slack app manifest" style="width:100%" rows="6" readonly>{
+  "display_information": {
+    "name": "LIT EMS Archive",
+    "description": "Archive authorized conversations and verify the signed-in EMS administrator by email."
+  },
+  "oauth_config": {
+    "scopes": {
+      "user": [
+        "channels:read",
+        "channels:history",
+        "groups:read",
+        "groups:history",
+        "im:read",
+        "im:history",
+        "mpim:read",
+        "mpim:history",
+        "users:read",
+        "users:read.email"
+      ]
+    }
+  }
+}</textarea>
+<p><input id="token" type="password" autocomplete="off" placeholder="User token (xoxp-…)" aria-label="User token">
+<label><input id="approved" type="checkbox"> Our workspace has approved archiving and required notices and consent are in place.</label></p>
+<button class="primary" id="connect">Connect and sync</button> <button id="disconnect">Disconnect</button>
+<p id="feedback" role="alert"></p></article></details>
+<div id="tools" hidden><button id="sync">Sync now</button> <button id="refresh">Refresh status</button></div><small id="status"></small><h1>All conversations</h1><small>Dates and times in India · Daily encrypted archive</small>
+<form><input type="search" id="q" placeholder="Search message text"><input id="author" placeholder="Sender">
+<label>From <input type="date" id="from"></label><label>To <input type="date" id="to"></label>
+<button class="primary">Search</button><button type="button" id="clear">Reset</button></form>
+<div id="note"></div><section></section><footer></footer></main>
+<script src="/js/slack-archive.js"></script>

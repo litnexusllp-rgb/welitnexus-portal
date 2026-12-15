@@ -63,6 +63,8 @@ app.use('/api', require('./requestValidation').validateRequest);
 // API routes
 app.use('/api/auth', require('./routes/auth'));
 app.use('/api/attendance', require('./routes/attendance'));
+const slackArchive = require('./routes/slackArchive');
+app.use('/api/slack-archive', slackArchive.router);
 app.use('/api/work-time', require('./routes/workTime'));
 app.use('/api/leaves', require('./routes/leaves'));
 app.use('/api/holidays', require('./routes/holidays'));
@@ -135,7 +137,13 @@ app.use((err, req, res, _next) => {
 
 async function start() {
   await bootstrapAdmin();
-  const stopBackground = startBackgroundWorker();
+  const background = startBackgroundWorker();
+  const stopArchive = slackArchive.schedule();
+  const stopBackground = async () => {
+    stopArchive();
+    await background();
+  };
+  stopBackground.health = background.health;
   backgroundHealth = stopBackground.health || (() => true);
   const PORT = process.env.PORT || 3000;
   const server = app.listen(PORT, () =>
