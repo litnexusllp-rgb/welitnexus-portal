@@ -872,10 +872,9 @@
     const host = $('#' + hostId);
     if (!host) return; // navigated away
     try {
-      const reqs = [read('/attendance/today')];
-      if (withApprovals)
-        reqs.push(read('/leaves/pending'), read('/punch-requests/pending'), read('/reports/missing-clockouts?days=7'));
-      const [today, pend, punchPend, missing] = await Promise.all(reqs);
+      const reqs = [read('/attendance/today'), read('/punch-requests/pending')];
+      if (withApprovals) reqs.push(read('/leaves/pending'), read('/reports/missing-clockouts?days=7'));
+      const [today, punchPend, pend, missing] = await Promise.all(reqs);
       if (!host.isConnected) return;
       host
         .closest('.dash-card')
@@ -967,16 +966,20 @@
             ? `<div class="section">
           <h2>Pending leave approvals (${pend.leaves.length})</h2>
           ${pend.leaves.length ? leaveApprovalTable(pend.leaves) : `<div class="empty">Nothing waiting for approval. 🎉</div>`}
-        </div>
-        <div class="section">
-          <h2>Attendance correction requests (${punchPend.requests.length})</h2>
-          ${punchPend.requests.length ? punchApprovalTable(punchPend.requests) : `<div class="empty">No correction requests. 🎉</div>`}
         </div>`
             : ''
-        }`;
+        }
+        <div class="section">
+          <h2>Attendance correction requests (${punchPend.requests.length})</h2>
+          <button class="btn btn-ghost btn-sm" data-punch-history>Correction history</button>
+          ${punchPend.requests.length ? punchApprovalTable(punchPend.requests) : `<div class="empty">No correction requests. 🎉</div>`}
+        </div>`;
+      wirePunchApprovals();
+      host.querySelector('[data-punch-history]').onclick = openPunchHistory;
       if (withApprovals) {
+        const count = $('.dash-approval-counts a[href="#/clock"] strong');
+        if (count) count.textContent = punchPend.requests.length;
         wireLeaveApprovals();
-        wirePunchApprovals();
         // Fix a missing clock-out right from the dashboard.
         host.querySelectorAll('[data-fixmiss]').forEach((b) =>
           b.addEventListener('click', () => {
@@ -2152,24 +2155,256 @@
         .join('')}</tbody></table>`;
   }
 
+  function punchStamp(e) {
+    const seconds = String(Math.floor(e.ts / 1000) % 60).padStart(2, '0');
+    return `${e.event_date} · ${e.time}:${seconds}`;
+  }
+
+  function breakDetail(e) {
+    return e.break_type ? [BREAK_LABEL[e.break_type], e.break_reason].filter(Boolean).join(' · ') : '';
+  }
+
+  async function openPunchHistory() {
+    modal(`<h3>Correction history</h3><div id="punchHistory"></div>
+      <div class="modal-actions"><button class="btn btn-ghost" id="moreHistory">Load more</button>
+      <button class="btn btn-primary" id="closeHistory">Done</button></div>`);
+    $('#modal').classList.add('attendance-editor');
+    const list = $('#punchHistory'),
+      more = $('#moreHistory');
+    $('#closeHistory').onclick = closeModal;
+    const timeline = (events) =>
+      events
+        .map(
+          (e) => `<li><strong>${esc(PUNCH_LABEL[e.type])}</strong> · ${esc(punchStamp(e))}
+      <div class="attendance-editor-hint">#${e.id} · ${esc([breakDetail(e), e.device, e.note].filter(Boolean).join(' · '))}</div></li>`,
+        )
+        .join('') || '<li>No punches</li>';
+    let cursor = '';
+    more.onclick = async () => {
+      more.disabled = true;
+      try {
+        const data = await api.get('/punch-requests/history' + cursor);
+        if (!data.rows.length && !cursor)
+          list.textContent = 'No approvals recorded since correction history was enabled.';
+        for (const r of data.rows) {
+          list.insertAdjacentHTML(
+            'beforeend',
+            `<details class="review-entry">
+            <summary>${esc(r.name)} · ${esc(r.day)} · ${esc(PUNCH_LABEL[r.type])} ${esc(r.time)} · #${r.id}</summary>
+            <p>${esc(r.reason || 'No reason given')}</p>
+            <p>Approved by ${esc(r.reviewer)} · ${esc(new Date(r.decided_ts).toLocaleString([], { timeZone: r.timezone }))} · ${esc(r.timezone)}</p>
+            ${r.admin_note ? `<p>${esc(r.admin_note)}</p>` : ''}
+            <div class="review-compare"><div><strong>Original</strong><ol>${timeline(r.before)}</ol></div>
+            <div><strong>Approved</strong><ol>${timeline(r.after)}</ol></div></div></details>`,
+          );
+          cursor = '?before=' + r.id;
+        }
+        more.hidden = !data.more;
+      } catch (e) {
+        toast(e.message, true);
+      } finally {
+        more.disabled = false;
+      }
+    };
+    await more.onclick();
+  }
+
+  async function openPunchReview(id, conflict = false) {
+    modal('<h3>Review attendance correction</h3><div id="punchReview" class="punch-review">Loading punches…</div>');
+    $('#modal').classList.add('attendance-editor');
+    const host = $('#punchReview');
+    let data;
+    try {
+      data = await api.get(`/punch-requests/${id}/review`);
+    } catch (e) {
+      host.innerHTML = `<p role="alert">${esc(e.message)}</p><button class="btn btn-ghost">Close</button>`;
+      $('button', host).onclick = closeModal;
+      return;
+    }
+    if (!host.isConnected) return;
+    const { request: r, events, version } = data;
+    const isBreak = r.type.startsWith('BREAK_');
+    const types = Object.keys(PUNCH_LABEL).filter((type) => !isBreak || type.startsWith('BREAK_'));
+    const matches = (e) => e.type === r.type && e.time === r.time && e.event_date === r.event_date;
+    const target = r.operation === 'EDIT' ? events.find((e) => e.id === r.target_event_id) : events.find(matches);
+    const rows = events.map((e) => ({ ...e, original: e }));
+    const applyTime = (row) => {
+      row.event_date = r.event_date;
+      row.time = r.time;
+      row.removed = false;
+    };
+    if (target) applyTime(rows.find((row) => row.id === target.id));
+    else if (!events.some((e) => e.type === r.type))
+      rows.push({ type: r.type, time: r.time, event_date: r.event_date });
+    host.innerHTML = `<div class="review-request"><strong>${esc(r.name)} · ${esc(r.day)} · ${esc(r.timezone)}</strong>
+      <p>${esc(PUNCH_LABEL[r.type])} · ${esc(punchRequestAction(r))} ${esc(r.event_date)} at <strong>${esc(r.time)}</strong></p>
+      <div>${esc(r.reason || 'No reason given')}</div></div>
+      <p>${conflict ? 'The requested change conflicts with recorded punches. ' : ''}Adjust the recorded times or remove duplicates. Original punches stay in history.</p>
+      <div class="attendance-punches" id="reviewRows"></div>
+      <button class="btn btn-ghost btn-sm" id="reviewAdd">+ Add punch</button>
+      <div class="review-preview" aria-live="polite" id="reviewPreview"></div>
+      <div class="field"><label for="reviewNote">Note to employee (optional)</label><input id="reviewNote" maxlength="300"></div>
+      <div role="alert" id="reviewError"></div>
+      <div class="modal-actions"><button class="btn btn-ghost" id="reviewCancel">Cancel</button>
+        <button class="btn btn-primary" id="reviewSave">Save &amp; approve</button></div>`;
+    const list = $('#reviewRows'),
+      save = $('#reviewSave'),
+      error = $('#reviewError'),
+      preview = $('#reviewPreview');
+    $('#reviewCancel').onclick = closeModal;
+    const changes = () =>
+      rows.flatMap((row) => {
+        const { original, removed, id, type, time, event_date } = row;
+        if (removed) return [{ id, action: 'REMOVE' }];
+        if (!original) return [{ action: 'ADD', type, time, event_date }];
+        return original.time === time && original.event_date === event_date
+          ? []
+          : [{ id, action: 'MOVE', time, event_date }];
+      });
+    function update() {
+      error.textContent = '';
+      const active = rows.filter((row) => !row.removed);
+      const applied = active.some((e) => matches(e) && (r.operation !== 'EDIT' || r.target_event_id === e.id));
+      const missing = active.some((e) => !e.time || !e.event_date);
+      const edits = changes();
+      const count = edits.length;
+      preview.textContent = missing
+        ? 'Enter the date and time for each punch.'
+        : !applied
+          ? `Use ${r.time} on the requested ${PUNCH_LABEL[r.type].toLowerCase()} or add a missing punch.`
+          : count
+            ? `${count} pending change${count === 1 ? '' : 's'} · ${active.length} punches after approval`
+            : 'The requested time is already recorded. Approval will keep it unchanged.';
+      if (count && !missing) {
+        const lines = document.createElement('ul');
+        for (const change of edits) {
+          const original = events.find((e) => e.id === change.id);
+          const label = PUNCH_LABEL[original?.type || change.type];
+          const line = document.createElement('li');
+          const newTime = change.event_date === r.day ? change.time : change.event_date + ' ' + change.time;
+          line.textContent =
+            change.action === 'REMOVE'
+              ? `Remove ${label} · ${punchStamp(original)}`
+              : original
+                ? `${label} · ${punchStamp(original)} → ${newTime}`
+                : `Add ${label} · ${newTime}`;
+          lines.append(line);
+        }
+        preview.append(lines);
+      }
+      save.disabled = missing || !applied;
+    }
+    function render() {
+      list.innerHTML = rows
+        .map((row, i) => {
+          const { original: e, removed } = row;
+          const requested = e && r.target_event_id === e.id;
+          const locked = isBreak && !row.type.startsWith('BREAK_');
+          const canUse = e && row.type === r.type && (r.operation !== 'EDIT' || requested);
+          const title = e ? esc(PUNCH_LABEL[e.type]) : 'New punch';
+          return `<div class="attendance-punch-row ${removed ? 'review-removed' : ''}" role="group" aria-label="Punch ${i + 1} · ${title}">
+          <div class="field attendance-punch-type">${
+            e
+              ? `<strong>${title}${requested ? ' · Requested' : ''}</strong>
+            <div class="attendance-editor-hint">${esc(punchStamp(e))}<br>${esc(breakDetail(e))}</div>`
+              : `<label for="reviewType${i}">New punch</label><select id="reviewType${i}">${types.map((t) => `<option value="${t}" ${t === row.type ? 'selected' : ''}>${esc(PUNCH_LABEL[t])}</option>`).join('')}</select>`
+          }</div>
+          ${
+            locked
+              ? '<div class="review-locked">Clock punch · unchanged</div>'
+              : removed
+                ? '<div class="review-locked">Marked for removal</div>'
+                : `
+          <div class="field"><label for="reviewDate${i}">Date</label><input type="date" id="reviewDate${i}" value="${esc(row.event_date)}"></div>
+          <div class="field"><label for="reviewTime${i}">Time</label><input type="time" id="reviewTime${i}" value="${esc(row.time)}"></div>`
+          }
+          <div class="attendance-punch-actions">
+          ${canUse && !removed ? `<button class="btn btn-primary btn-sm" data-use>Use ${esc(r.time)}</button>` : ''}
+          ${locked || requested ? '' : `<button class="btn btn-ghost btn-sm" data-remove>${removed ? 'Undo' : 'Remove'}</button>`}</div>
+        </div>`;
+        })
+        .join('');
+      rows.forEach((row, i) => {
+        const el = list.children[i];
+        for (const field of ['Type', 'Time', 'Date']) {
+          const input = $('#review' + field + i, el);
+          if (input)
+            input.oninput = () => {
+              row[field === 'Date' ? 'event_date' : field.toLowerCase()] = input.value;
+              update();
+            };
+        }
+        const remove = $('[data-remove]', el),
+          use = $('[data-use]', el);
+        if (remove)
+          remove.onclick = () => {
+            if (row.original) row.removed = !row.removed;
+            else rows.splice(i, 1);
+            render();
+          };
+        if (use)
+          use.onclick = () => {
+            applyTime(row);
+            render();
+          };
+      });
+      update();
+    }
+    $('#reviewAdd').onclick = () => {
+      rows.push({ type: r.type, event_date: r.event_date, time: r.time });
+      render();
+      list.lastElementChild.querySelector('select').focus();
+    };
+    save.onclick = async () => {
+      if (save.disabled) return;
+      const payload = { version, punches: changes(), note: $('#reviewNote').value };
+      const controls = [...host.querySelectorAll('input,select,button')];
+      controls.forEach((el) => {
+        el.disabled = true;
+      });
+      error.textContent = '';
+      try {
+        await api.post(`/punch-requests/${id}/review`, payload);
+        if (host.isConnected) closeModal();
+        toast('Correction approved and history saved');
+        refreshPunchQueue();
+      } catch (e) {
+        error.textContent = e.message;
+        controls.forEach((el) => {
+          el.disabled = false;
+        });
+      }
+    };
+    render();
+  }
+
   function punchApprovalTable(requests) {
     return `<table><thead><tr><th>Employee</th><th>Day</th><th>Punch</th><th>Time</th><th>Reason</th><th>Action</th></tr></thead><tbody>
       ${requests
         .map(
           (r) => `<tr>
         <td>${esc(r.name)}</td><td>${esc(r.day)}</td><td>${PUNCH_LABEL[r.type] || r.type}</td><td>${esc(punchRequestAction(r))} ${esc(r.event_date || '')} ${esc(r.time)} ${esc(r.timezone || '')}</td><td>${esc(r.reason || '—')}</td>
-        <td class="row-actions"><button class="btn btn-primary btn-sm" data-preq-approve="${r.id}">Approve</button>
+        <td class="row-actions review-actions"><button class="btn btn-navy btn-sm" data-preq-review="${r.id}">Review</button>
+          <button class="btn btn-primary btn-sm" data-preq-approve="${r.id}">Approve</button>
           <button class="btn btn-danger btn-sm" data-preq-reject="${r.id}">Reject</button></td>
       </tr>`,
         )
         .join('')}</tbody></table>`;
   }
+  function refreshPunchQueue() {
+    const view = document.querySelector('.nav-item.active')?.dataset.view;
+    if (view === 'dashboard' && document.querySelector('#dashAdmin')?.isConnected)
+      return renderLiveAttendance('dashAdmin', true);
+    if (view === 'clock') return renderLiveAttendance('clockTeam', false);
+    if (view) navigate(view);
+  }
   function wirePunchApprovals() {
-    document.querySelectorAll('[data-preq-approve],[data-preq-reject]').forEach((b) => {
+    document.querySelectorAll('[data-preq-approve],[data-preq-reject],[data-preq-review]').forEach((b) => {
       if (b.dataset.wired) return;
       b.dataset.wired = '1';
       b.addEventListener('click', async () => {
         if (b.disabled) return;
+        if (b.dataset.preqReview) return openPunchReview(b.dataset.preqReview);
         const id = b.dataset.preqApprove || b.dataset.preqReject;
         const decision = b.dataset.preqApprove ? 'APPROVED' : 'REJECTED';
         const buttons = b.closest('tr').querySelectorAll('button');
@@ -2179,9 +2414,10 @@
         try {
           await api.post(`/punch-requests/${id}/decide`, { decision });
           toast(decision === 'APPROVED' ? 'Approved ✓ — attendance updated' : 'Rejected');
-          navigate(document.querySelector('.nav-item.active').dataset.view);
+          refreshPunchQueue();
         } catch (e) {
-          toast(e.message, true);
+          if (e.code === 'PUNCH_REVIEW') await openPunchReview(id, true);
+          else toast(e.message, true);
           buttons.forEach((button) => {
             button.disabled = false;
           });

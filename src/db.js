@@ -373,6 +373,14 @@ END;`);
   )`);
   })();
 
+  // Full timelines include removed events and their cascading break details.
+  db.exec(`CREATE TABLE IF NOT EXISTS punch_review_history (
+    request_id INTEGER PRIMARY KEY REFERENCES punch_requests(id),
+    timezone TEXT NOT NULL,
+    before_json TEXT NOT NULL,
+    after_json TEXT NOT NULL
+  )`);
+
   // Attendance days are persisted session ownership, not recomputed timestamp buckets.
   // Never re-bucket historical punches at boot (especially across cutover/zone changes).
   for (const [name, sql] of [

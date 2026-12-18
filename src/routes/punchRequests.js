@@ -44,9 +44,20 @@ const editEvent = db.prepare('UPDATE events SET ts = ? WHERE id = ?');
 const auditChange = db.prepare(`INSERT INTO punch_request_changes
   (request_id, event_id, before_json, after_json, changed_by, changed_ts) VALUES (?, ?, ?, ?, ?, ?)`);
 
-function fail(message, status = 409) {
-  throw Object.assign(new Error(message), { status, attendanceValidation: true });
+const { readReview, applyReview, saveHistory, listHistory, fail } = require('../punchReview');
+const { validateParams, id: validId } = require('../requestValidation');
+
+function originalPunch(r) {
+  const event = getEvent.get(r.target_event_id);
+  return event &&
+    event.user_id === r.user_id &&
+    event.day === r.day &&
+    event.type === r.type &&
+    JSON.stringify(event) === r.original_event
+    ? event
+    : null;
 }
+const staleMessage = 'The original punch changed or was deleted. Cancel this request and submit a new correction.';
 
 // Older clients/requests had no operation or target. Only infer a replacement
 // when there is exactly one matching punch; never guess among multiple breaks.
@@ -153,7 +164,7 @@ router.get('/events', requireAuth, (req, res) => {
 router.get('/mine', requireAuth, (req, res) => res.json({ requests: mineReqs.all(req.user.id).map(withOriginalTime) }));
 
 // Employee: cancel my own pending request.
-router.post('/:id/cancel', require('../requestValidation').validateParams, requireAuth, (req, res) => {
+router.post('/:id/cancel', validateParams, requireAuth, (req, res) => {
   const r = getReq.get(Number(req.params.id));
   if (!r || r.user_id !== req.user.id) return res.status(404).json({ error: 'Not found' });
   if (r.status !== 'PENDING') return res.status(409).json({ error: 'Only pending requests can be cancelled' });
@@ -166,9 +177,40 @@ router.post('/:id/cancel', require('../requestValidation').validateParams, requi
 router.get('/pending', requireAdmin, (_req, res) => res.json({ requests: pendingReqs.all().map(withOriginalTime) }));
 router.get('/all', requireAdmin, (_req, res) => res.json({ requests: recentReqs.all().map(withOriginalTime) }));
 
-// ADMIN: decide and apply exactly once, with validation and audit in one write lock.
-router.post('/:id/decide', require('../requestValidation').validateParams, requireAdmin, (req, res) => {
-  const decision = String(req.body.decision || '').toUpperCase();
+router.get('/history', requireAdmin, (req, res) => {
+  const before = req.query.before ?? Number.MAX_SAFE_INTEGER;
+  if (!validId(before)) return res.status(400).json({ error: 'Invalid history cursor' });
+  res.json(listHistory(Number(before)));
+});
+
+router.get('/:id/review', validateParams, requireAdmin, (req, res) => {
+  const r = getReq.get(Number(req.params.id));
+  if (!r) return res.status(404).json({ error: 'Request not found' });
+  if (r.status !== 'PENDING') return res.status(409).json({ error: 'Already decided' });
+  const user = userFor(r.user_id);
+  if (r.operation === 'EDIT' && !originalPunch(r)) return res.status(409).json({ error: staleMessage });
+  const { config, events, version } = readReview(r, user);
+  const ts = r.requested_ts ?? toTs(r.day, r.time, r.user_id);
+  if (ts === null) return res.status(400).json({ error: 'Invalid correction date or time.' });
+  const event_date = DateTime.fromMillis(ts, { zone: config.timezone }).toISODate();
+  res.json({
+    request: { ...withOriginalTime(r), name: user.name, event_date },
+    version,
+    events: withTimes(events, config),
+  });
+});
+
+// A separate endpoint prevents a partial review from falling through to quick approval.
+router.post('/:id/review', validateParams, requireAdmin, (req, res) => decide(req, res, true));
+router.post('/:id/decide', validateParams, requireAdmin, (req, res) => decide(req, res, false));
+
+function decide(req, res, review) {
+  const decision = review ? 'APPROVED' : String(req.body.decision || '').toUpperCase();
+  if (
+    (!review && (req.body.punches !== undefined || req.body.version !== undefined)) ||
+    (review && req.body.decision !== undefined)
+  )
+    return res.status(400).json({ error: 'Invalid decision payload.' });
   const note = String(req.body.note || '').slice(0, 300);
   if (!['APPROVED', 'REJECTED'].includes(decision))
     return res.status(400).json({ error: 'decision must be APPROVED or REJECTED' });
@@ -182,20 +224,18 @@ router.post('/:id/decide', require('../requestValidation').validateParams, requi
       const ts = r.requested_ts ?? toTs(r.day, r.time, r.user_id);
       if (ts === null) fail('Invalid correction date or time.', 400);
       if (r.operation === 'EDIT') {
-        target = getEvent.get(r.target_event_id);
-        if (
-          !target ||
-          target.user_id !== r.user_id ||
-          target.day !== r.day ||
-          target.type !== r.type ||
-          JSON.stringify(target) !== r.original_event
-        ) {
-          fail('The original punch changed or was deleted. Cancel this request and submit a new correction.');
-        }
-      } else if (r.operation === null) target = legacyTarget(r.user_id, r.day, r.type);
-      else if (r.operation !== 'ADD') fail('Invalid correction operation.', 400);
+        target = originalPunch(r);
+        if (!target) fail(staleMessage);
+      } else if (r.operation === null) {
+        if (!review) target = legacyTarget(r.user_id, r.day, r.type);
+      } else if (r.operation !== 'ADD') fail('Invalid correction operation.', 400);
+      const user = userFor(r.user_id);
+      const before = readReview(r, user);
       let eventId;
-      if (target) {
+      if (review) {
+        eventId = applyReview(r, user, before, req.body, ts, req.user);
+        target = before.events.find((e) => e.id === eventId);
+      } else if (target) {
         const events = dayEvents.all(r.user_id, r.day);
         const i = events.findIndex((e) => e.id === target.id);
         if ((i > 0 && ts <= events[i - 1].ts) || (i + 1 < events.length && ts >= events[i + 1].ts)) {
@@ -213,6 +253,12 @@ router.post('/:id/decide', require('../requestValidation').validateParams, requi
         ).lastInsertRowid;
       }
       validateDay(r.user_id, r.day);
+      saveHistory(r, before);
+      if (
+        review &&
+        req.body.punches.some((change) => (change.type || before.events.find((e) => e.id === change.id)?.type) === 'IN')
+      )
+        require('../lateExplanationRequests').requestForDay(r.user_id, r.day);
       auditChange.run(
         r.id,
         eventId,
@@ -235,8 +281,26 @@ router.post('/:id/decide', require('../requestValidation').validateParams, requi
   try {
     res.json(apply.immediate());
   } catch (e) {
+    if (
+      !review &&
+      decision === 'APPROVED' &&
+      e.attendanceValidation &&
+      e.status === 409 &&
+      e.message !== staleMessage &&
+      e.message !== 'Already decided'
+    )
+      return res.status(409).json({ error: e.message, code: 'PUNCH_REVIEW' });
+    if (review && e.attendanceValidation) {
+      const conflict = /^Cannot (IN|OUT|BREAK_START|BREAK_END) while (IN|OUT|BREAK)\./.exec(e.message);
+      if (conflict) {
+        const state = { IN: 'working', OUT: 'clocked out', BREAK: 'on a break' }[conflict[2]];
+        return res.status(409).json({
+          error: `${TYPE_LABEL[conflict[1]]} conflicts with an earlier punch. The employee is already ${state} at that time. Check for a duplicate or a missing punch.`,
+        });
+      }
+    }
     return attendanceError(e, res);
   }
-});
+}
 
 module.exports = router;

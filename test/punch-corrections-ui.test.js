@@ -215,3 +215,34 @@ test('admin approval keeps actionable validation errors and prevents duplicate c
   assert.equal(navigations, 1);
   assert.match(toasts[1], /attendance updated/);
 });
+
+test('review opens directly or after a conflict with no automatic second decision', async () => {
+  const approve = element(),
+    review = element();
+  approve.dataset.preqApprove = '7';
+  review.dataset.preqReview = '7';
+  const buttons = [approve, review],
+    opens = [];
+  approve.closest = () => ({ querySelectorAll: () => buttons });
+  let posts = 0;
+  const c = {
+    document: { querySelectorAll: () => buttons },
+    api: {
+      post: async () => {
+        posts++;
+        throw Object.assign(Error('Break conflict'), { code: 'PUNCH_REVIEW' });
+      },
+    },
+    openPunchReview: (...args) => opens.push(args),
+  };
+  vm.createContext(c);
+  vm.runInContext(approvalSource, c);
+  c.wirePunchApprovals();
+  await review.listeners.click();
+  assert.equal(posts, 0);
+  await approve.listeners.click();
+  assert.equal(posts, 1);
+  assert.deepEqual(opens, [['7'], ['7', true]]);
+  assert.equal(approve.disabled, false);
+  assert.equal(review.disabled, false);
+});
