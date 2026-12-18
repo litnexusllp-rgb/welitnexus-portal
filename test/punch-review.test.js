@@ -253,3 +253,48 @@ test('a failed audit insert restores the full timeline and leaves no approval or
     db.exec('DROP TRIGGER fail_audit');
   }
 });
+
+test('employee preflight is read only, identifies both duplicate breaks and out-of-order edits, and detects stale drafts', async () => {
+  const uid = seed('Preview', [
+    ['IN', '11:00'],
+    ['BREAK_START', '14:25:05'],
+    ['BREAK_END', '14:25:30'],
+    ['BREAK_START', '14:26:01'],
+    ['BREAK_END', '14:26:59'],
+  ]);
+  const old = events(uid);
+  const draft = { day, operation: 'ADD', type: 'BREAK_START', time: '14:26' };
+  const preview = (d, userId = uid) => call('preview?' + new URLSearchParams(d), undefined, userId);
+  const total = () => db.prepare('SELECT total_changes() AS n').get().n;
+  const prior = total();
+  const match = await preview(draft);
+  assert.match(match.warning, /14:26:01.*already recorded/);
+  const edit = { ...draft, operation: 'EDIT', target_event_id: old[3].id, time: '13:58' };
+  assert.match((await preview(edit)).warning, /after Break end at 14:25:30/);
+  assert.equal((await preview(edit, admin)).status, 404);
+  assert.equal((await preview({ ...edit, event_date: '2026-12-22' })).status, 400);
+  assert.equal((await preview({ ...draft, operation: 'EDIT', target_event_id: old[1].id, time: '13:58' })).warning, '');
+  assert.equal(total(), prior);
+  assert.deepEqual(events(uid), old);
+  db.prepare('UPDATE events SET ts=ts+1000 WHERE id=?').run(old[1].id);
+  assert.equal((await call('', { ...draft, preview_version: match.version }, uid)).status, 409);
+  const check = await preview(edit);
+  const response = await call('', { ...edit, preview_version: check.version }, uid);
+  assert.equal(response.status, 200);
+  pending(response.request.id);
+  assert.equal(events(uid).length, old.length);
+});
+
+test('a competing break end is explained and a valid overnight change passes preflight', async () => {
+  const uid = seed('PreviewNight', [
+    ['IN', '16:27'],
+    ['BREAK_START', '18:25'],
+    ['BREAK_END', '19:06'],
+  ]);
+  const preview = (params) =>
+    call('preview?' + new URLSearchParams({ day, operation: 'ADD', ...params }), undefined, uid);
+  assert.match((await preview({ type: 'BREAK_END', time: '18:38' })).warning, /19:06.*Correct a recorded punch/);
+  const clean = await preview({ type: 'OUT', time: '02:00' });
+  assert.equal(clean.warning, '');
+  assert.equal(clean.date, next);
+});

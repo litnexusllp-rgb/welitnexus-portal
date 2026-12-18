@@ -2921,3 +2921,25 @@ tr.drag-over td {
     display: none;
   }
 }
+
+#prPreview:not(:empty) {
+  padding: 12px 14px;
+  margin-bottom: 14px;
+  border-radius: 8px;
+  background: var(--mist);
+  font-size: 0.9rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+#prPreview.punch-warning {
+  color: #713d05;
+  background: #fff7e5;
+  border-left: 4px solid var(--gold);
+}
+#prPreview.punch-clear {
+  color: #075d48;
+  background: #eaf8f3;
+}
+#prRetry[hidden] {
+  display: none;
+}

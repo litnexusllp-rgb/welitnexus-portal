@@ -45,7 +45,7 @@ const auditChange = db.prepare(`INSERT INTO punch_request_changes
   (request_id, event_id, before_json, after_json, changed_by, changed_ts) VALUES (?, ?, ?, ?, ?, ?)`);
 
 const { readReview, applyReview, saveHistory, listHistory, fail } = require('../punchReview');
-const { validateParams, id: validId } = require('../requestValidation');
+const { validateParams, id: validId, day: validDay } = require('../requestValidation');
 
 function originalPunch(r) {
   const event = getEvent.get(r.target_event_id);
@@ -85,6 +85,86 @@ function toTs(day, time, userId, eventDate) {
   return wallTime(day, time, daySettings(userFor(userId), day), eventDate);
 }
 
+function correctionTime(user, day, time, date, target) {
+  const config = daySettings(user, day);
+  const originalDate = target && DateTime.fromMillis(target.ts, { zone: config.timezone }).toISODate();
+  const ts = wallTime(day, time, config, date || (originalDate > day ? originalDate : undefined));
+  if (ts === null) fail('Choose a valid local date and time.', 400);
+  return ts;
+}
+
+// Simulate the single-punch approval on a copy. No request, history, settings
+// or notifications are written until the employee explicitly submits.
+function previewCorrection(user, day, type, ts, target) {
+  const { events, config, version } = readReview({ user_id: user.id, day, type, ts, target: target?.id }, user);
+  const local = (instant) => DateTime.fromMillis(instant, { zone: config.timezone });
+  const date = local(ts).toISODate();
+  if (date !== day && date !== DateTime.fromISO(day, { zone: config.timezone }).plus({ days: 1 }).toISODate())
+    fail('Choose the workday or the next calendar date for an overnight punch.', 400);
+  const describe = (e) =>
+    TYPE_LABEL[e.type] +
+    ' at ' +
+    local(e.ts).toFormat('HH:mm:ss') +
+    (local(e.ts).toISODate() !== day ? ' the next day' : '');
+  const i = target ? events.findIndex((e) => e.id === target.id) : -1;
+  const same = events.find((e) => e.type === type && Math.floor(e.ts / 60000) === Math.floor(ts / 60000));
+  let warning = '';
+  if (target && i < 0) fail('The selected punch changed. Reload the workday.');
+  if (same && (!target || same.id === target.id)) {
+    warning =
+      describe(same) +
+      ' is already recorded. ' +
+      (target ? 'Choose a different time.' : 'Choose “Correct a recorded punch” if its time is wrong.');
+  } else if (target && (ts <= events[i - 1]?.ts || ts >= events[i + 1]?.ts)) {
+    const previous = ts <= events[i - 1]?.ts;
+    warning =
+      'This time must be ' +
+      (previous ? 'after ' + describe(events[i - 1]) : 'before ' + describe(events[i + 1])) +
+      '. Check the selected punch or ask an admin to adjust the sequence.';
+  } else {
+    const proposed = events
+      .filter((e) => e.id !== target?.id)
+      .concat({ type, ts })
+      .sort((a, b) => a.ts - b.ts);
+    try {
+      validateDay(user.id, day, proposed);
+    } catch (error) {
+      if (!error.attendanceValidation) throw error;
+      const similar = events
+        .filter((e) => e.type === type)
+        .sort((a, b) => Math.abs(a.ts - ts) - Math.abs(b.ts - ts))[0];
+      if (!target && similar && /^(Cannot |Punch times)/.test(error.message)) {
+        warning =
+          describe(similar) +
+          ' is already recorded. Adding another would conflict. Choose “Correct a recorded punch” to change its time.';
+      } else if (error.message.startsWith('Cannot ')) {
+        warning =
+          'This would put the punches out of order. Check the clock-in, break start, break end and clock-out times.';
+      } else warning = error.message;
+    }
+  }
+  return { warning, version, date };
+}
+
+router.get('/preview', requireAuth, (req, res) => {
+  const { day, type, time, event_date, operation, target_event_id } = req.query;
+  if (!validDay(day) || !EVENT_TYPES.includes(type) || !['ADD', 'EDIT'].includes(operation) || typeof time !== 'string')
+    return res.status(400).json({ error: 'Choose the workday, punch and time.' });
+  try {
+    let target = null;
+    if (operation === 'EDIT') {
+      if (!validId(target_event_id)) fail('Select a recorded punch.', 400);
+      target = getEvent.get(Number(target_event_id));
+      if (!target || target.user_id !== req.user.id || target.day !== day || target.type !== type)
+        fail('Original punch not found for your selected day and type.', 404);
+    } else if (target_event_id !== undefined) fail('Choose a recorded punch only for a correction.', 400);
+    const ts = correctionTime(req.user, day, time, event_date, target);
+    res.set('Cache-Control', 'no-store').json(previewCorrection(req.user, day, type, ts, target));
+  } catch (e) {
+    return attendanceError(e, res);
+  }
+});
+
 // Employee: submit a correction request.
 router.post('/', requireAuth, (req, res) => {
   const day = String(req.body.day || '');
@@ -110,6 +190,12 @@ router.post('/', requireAuth, (req, res) => {
           if (!target || target.user_id !== req.user.id || target.day !== day || target.type !== type)
             fail('Original punch not found for your selected day and type.', 404);
         } else if (operation === null) target = legacyTarget(req.user.id, day, type);
+        const requestedTs = correctionTime(req.user, day, time, req.body.event_date, target);
+        if (req.body.preview_version !== undefined) {
+          const check = previewCorrection(req.user, day, type, requestedTs, target);
+          if (check.version !== req.body.preview_version)
+            fail('Punches changed. Check your updated punches before sending.');
+        }
         const actualOperation = target ? 'EDIT' : 'ADD';
         const info = insertReq.run(
           req.user.id,
@@ -131,15 +217,6 @@ router.post('/', requireAuth, (req, res) => {
           },
           req.user.id,
         );
-        const originalDate =
-          target && DateTime.fromMillis(target.ts, { zone: daySettings(req.user, day).timezone }).toISODate();
-        const requestedTs = toTs(
-          day,
-          time,
-          req.user.id,
-          req.body.event_date || (originalDate > day ? originalDate : undefined),
-        );
-        if (requestedTs === null) fail('Invalid or ambiguous local date/time.', 400);
         snapshot(req.user, day);
         db.prepare('UPDATE punch_requests SET requested_ts=? WHERE id=?').run(requestedTs, info.lastInsertRowid);
         return getReq.get(info.lastInsertRowid);

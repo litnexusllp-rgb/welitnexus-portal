@@ -6,8 +6,7 @@ const overlapping = db.prepare(
   'SELECT 1 FROM events WHERE user_id=? AND day<>? GROUP BY day HAVING MIN(ts)<=? AND MAX(ts)>=? LIMIT 1',
 );
 
-function validateDay(userId, day) {
-  const rows = events.all(userId, day);
+function validateDay(userId, day, rows = events.all(userId, day)) {
   let error = validateEvents(rows);
   if (!error && rows.length && overlapping.get(userId, day, rows[rows.length - 1].ts, rows[0].ts))
     error = 'Punches overlap another attendance workday. Correct the complete session.';

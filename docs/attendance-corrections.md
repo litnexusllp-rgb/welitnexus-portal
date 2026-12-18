@@ -1,5 +1,17 @@
 # Attendance correction approvals
 
+## Before sending a request
+
+Open **Clock → Request a correction** and check the recorded times. Choose
+**Correct a recorded punch** to move an existing punch or **Add a missed
+punch** if one is missing. The preview checks your proposed change against
+your recorded workday. It does not create a request or notify an admin.
+
+If there is a conflict, correct the selection or time. If several punches
+need to change together, explain the issue and choose **Send for admin
+review**. If attendance changed while you filled out the form, check again
+before sending. Other pending requests only affect attendance after approval.
+
 ## Reviewing a conflict
 
 From **Clock** or the dashboard’s **Live attendance and corrections** section,

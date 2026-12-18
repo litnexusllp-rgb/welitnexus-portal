@@ -1037,6 +1037,8 @@
           .join('')}</select></div></div>
       <div class="form-row"><div class="field"><label>Time (24h)</label><input type="time" id="prTime"></div><div class="field"><label>Actual punch date</label><input type="date" id="prEventDate"></div></div>
       <p id="prZone" class="page-sub"></p>
+      <div id="prPreview" role="status" aria-live="polite"></div>
+      <button id="prRetry" class="btn btn-ghost btn-sm" hidden>Check punches again</button>
       <div class="form-row one"><div class="field"><label>Reason</label><textarea id="prReason" placeholder="e.g. Forgot to clock out, left at 6:30pm"></textarea></div></div>
       <p id="prError" role="alert" style="color:var(--danger);"></p>
       <div class="modal-actions"><button class="btn btn-ghost" id="mCancel">Cancel</button><button class="btn btn-primary" id="mSend" disabled>Send request</button></div>`);
@@ -1052,24 +1054,84 @@
       loadedDay = null,
       loading = 0,
       sending = false;
-    const selectOriginal = (updateTime = true) => {
+    const preview = $('#prPreview'),
+      retry = $('#prRetry'),
+      dateInput = $('#prEventDate');
+    let checkId = 0,
+      checkedKey = '',
+      previewVersion = null;
+    function draft() {
+      const value = {
+        day: dayInput.value,
+        operation: operationInput.value,
+        type: typeInput.value,
+        time: timeInput.value,
+      };
+      if (dateInput.value) value.event_date = dateInput.value;
+      if (value.operation === 'EDIT') value.target_event_id = Number(originalInput.value);
+      return value;
+    }
+    async function checkPunches() {
+      const current = ++checkId;
+      const payload = draft();
+      sendButton.disabled = true;
+      sendButton.textContent = 'Send request';
+      preview.textContent = '';
+      preview.className = '';
+      retry.hidden = true;
+      errorEl.textContent = '';
+      checkedKey = '';
+      if (
+        sending ||
+        loadedDay !== payload.day ||
+        !payload.time ||
+        (payload.operation === 'EDIT' && !payload.target_event_id)
+      )
+        return;
+      preview.textContent = 'Checking your punches…';
+      try {
+        const result = await api.get('/punch-requests/preview?' + new URLSearchParams(payload));
+        if (current !== checkId || !dayInput.isConnected) return;
+        if (!result?.version) throw Error('Could not verify your punches. Please try again.');
+        previewVersion = result.version;
+        checkedKey = JSON.stringify(payload);
+        preview.className = result.warning ? 'punch-warning' : 'punch-clear';
+        preview.textContent = result.warning
+          ? result.warning + ' If you need help, explain the issue below and send it for admin review.'
+          : 'No punch conflict found for ' + result.date + '.';
+        sendButton.textContent = result.warning ? 'Send for admin review' : 'Send request';
+        sendButton.disabled = false;
+      } catch (e) {
+        if (current !== checkId || !dayInput.isConnected) return;
+        preview.textContent = '';
+        errorEl.textContent = e.message;
+        retry.hidden = false;
+      }
+    }
+    retry.addEventListener('click', checkPunches);
+    typeInput.addEventListener('change', checkPunches);
+    timeInput.addEventListener('input', checkPunches);
+    dateInput.addEventListener('input', checkPunches);
+    const selectOriginal = () => {
       const editing = operationInput.value === 'EDIT';
       originalField.hidden = !editing;
       typeInput.disabled = editing;
       const selected = events.find((e) => e.id === Number(originalInput.value));
       if (editing && selected) {
         typeInput.value = selected.type;
-        if (updateTime) {
-          timeInput.value = selected.time;
-          $('#prEventDate').value = selected.event_date || '';
-        }
+        timeInput.value = selected.time;
+        dateInput.value = selected.event_date || '';
       }
-      sendButton.disabled = sending || loadedDay !== dayInput.value || (editing && !selected);
+      return checkPunches();
     };
     const loadEvents = async () => {
       const version = ++loading,
         day = dayInput.value;
       loadedDay = null;
+      ++checkId;
+      retry.hidden = true;
+      preview.textContent = '';
+      preview.className = '';
       sendButton.disabled = true;
       errorEl.textContent = '';
       try {
@@ -1077,7 +1139,14 @@
         if (version !== loading || !dayInput.isConnected) return;
         events = data.events;
         loadedDay = day;
-        $('#prZone').textContent = data.timezone || '';
+        $('#prZone').textContent = [
+          data.timezone,
+          ...events.map(
+            (e) => PUNCH_LABEL[e.type] + ' ' + e.time + (e.event_date && e.event_date > day ? ' (+1 day)' : ''),
+          ),
+        ]
+          .filter(Boolean)
+          .join(' · ');
         $('#prEventDate').value = '';
         originalInput.innerHTML = events
           .map(
@@ -1098,16 +1167,9 @@
     $('#mCancel').addEventListener('click', closeModal);
     sendButton.addEventListener('click', async () => {
       if (sendButton.disabled || loadedDay !== dayInput.value) return;
-      const payload = {
-        day: dayInput.value,
-        operation: operationInput.value,
-        type: typeInput.value,
-        time: timeInput.value,
-        reason: $('#prReason').value,
-      };
-      if ($('#prEventDate').value) payload.event_date = $('#prEventDate').value;
-      if (payload.operation === 'EDIT') payload.target_event_id = Number(originalInput.value);
-      if (!payload.day || !payload.time) return toast('Pick a day and time', true);
+      const value = draft();
+      if (checkedKey !== JSON.stringify(value)) return checkPunches();
+      const payload = { ...value, reason: $('#prReason').value, preview_version: previewVersion };
       sending = true;
       sendButton.disabled = true;
       errorEl.textContent = '';
@@ -1119,7 +1181,11 @@
       } catch (e) {
         sending = false;
         errorEl.textContent = e.message;
-        selectOriginal(false);
+        if (e.message.startsWith('Punches changed')) {
+          checkedKey = '';
+          preview.textContent = '';
+          retry.hidden = false;
+        } else sendButton.disabled = false;
       }
     });
     loadEvents();
