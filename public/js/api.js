@@ -13,7 +13,8 @@ const api = {
     } catch (_e) {
       /* no body */
     }
-    if (!res.ok) throw new Error((data && data.error) || `Request failed (${res.status})`);
+    if (!res.ok)
+      throw Object.assign(new Error((data && data.error) || `Request failed (${res.status})`), { code: data?.code });
     return data;
   },
   get(p) {

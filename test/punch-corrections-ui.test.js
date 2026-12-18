@@ -41,6 +41,8 @@ function harness(get) {
       'prZone',
       'prReason',
       'prError',
+      'prPreview',
+      'prRetry',
       'mCancel',
       'mSend',
     ].map((k) => [k, element()]),
@@ -50,6 +52,7 @@ function harness(get) {
   let closed = 0;
   const c = {
     $,
+    URLSearchParams,
     modal,
     todayISO: () => '2026-06-01',
     esc: (s) => String(s),
@@ -58,7 +61,10 @@ function harness(get) {
       closed++;
     },
     api: {
-      get,
+      get: (url) =>
+        url.startsWith('/punch-requests/preview?')
+          ? Promise.resolve({ version: 'checked', date: '2026-06-01', warning: '' })
+          : get(url),
       post: async (url, payload) => {
         posts.push({ url, payload });
       },
@@ -102,6 +108,7 @@ test('employee selects the exact recorded break and submits an EDIT with target 
   h.e.prOriginal.value = '2';
   h.e.prOriginal.listeners.change();
   h.e.prTime.value = '11:50';
+  await h.e.prTime.listeners.input();
   await h.e.mSend.listeners.click();
   assert.equal(h.posts[0].payload.operation, 'EDIT');
   assert.equal(h.posts[0].payload.target_event_id, 2);
@@ -119,6 +126,7 @@ test('missing punches use ADD without any target ID', async () => {
   assert.equal(h.e.prOriginalField.hidden, true);
   h.e.prType.value = 'OUT';
   h.e.prTime.value = '15:10';
+  await h.e.prTime.listeners.input();
   await h.e.mSend.listeners.click();
   assert.equal(h.posts[0].payload.operation, 'ADD');
   assert.equal(h.posts[0].payload.target_event_id, undefined);
@@ -144,6 +152,7 @@ test('out-of-order day responses cannot submit the previous day’s event', asyn
   await settle();
   assert.equal(h.e.prOriginal.value, '22');
   h.e.prTime.value = '14:10';
+  await h.e.prTime.listeners.input();
   await h.e.mSend.listeners.click();
   assert.equal(h.posts[0].payload.day, '2026-06-02');
   assert.equal(h.posts[0].payload.target_event_id, 22);
@@ -153,6 +162,7 @@ test('submission failures retain the modal and reason; double submission is bloc
   await settle();
   h.e.prReason.value = 'Left early';
   h.e.prTime.value = '14:10';
+  await h.e.prTime.listeners.input();
   let reject,
     calls = 0;
   h.c.api.post = () => {
@@ -214,4 +224,70 @@ test('admin approval keeps actionable validation errors and prevents duplicate c
   await approve.listeners.click();
   assert.equal(navigations, 1);
   assert.match(toasts[1], /attendance updated/);
+});
+
+test('review opens directly or after a conflict with no automatic second decision', async () => {
+  const approve = element(),
+    review = element();
+  approve.dataset.preqApprove = '7';
+  review.dataset.preqReview = '7';
+  const buttons = [approve, review],
+    opens = [];
+  approve.closest = () => ({ querySelectorAll: () => buttons });
+  let posts = 0;
+  const c = {
+    document: { querySelectorAll: () => buttons },
+    api: {
+      post: async () => {
+        posts++;
+        throw Object.assign(Error('Break conflict'), { code: 'PUNCH_REVIEW' });
+      },
+    },
+    openPunchReview: (...args) => opens.push(args),
+  };
+  vm.createContext(c);
+  vm.runInContext(approvalSource, c);
+  c.wirePunchApprovals();
+  await review.listeners.click();
+  assert.equal(posts, 0);
+  await approve.listeners.click();
+  assert.equal(posts, 1);
+  assert.deepEqual(opens, [['7'], ['7', true]]);
+  assert.equal(approve.disabled, false);
+  assert.equal(review.disabled, false);
+});
+
+test('employee sees the latest warning before sending, can change the draft and must retry failed checks', async () => {
+  const h = harness(async () => ({ events: [] }));
+  await settle();
+  const waiting = [];
+  h.c.api.get = (url) => new Promise((resolve, reject) => waiting.push({ resolve, reject, url }));
+  h.e.prTime.value = '18:30';
+  h.e.prReason.value = 'Personal reason';
+  const early = h.e.prTime.listeners.input();
+  assert.equal(h.e.mSend.disabled, true);
+  await h.e.mSend.listeners.click();
+  assert.equal(h.posts.length, 0);
+  h.e.prType.value = 'BREAK_START';
+  const last = h.e.prType.listeners.change();
+  assert.doesNotMatch(waiting[1].url, /Personal|reason/);
+  waiting[1].resolve({ version: 'new', warning: 'Break start already recorded at 19:05.' });
+  await last;
+  waiting[0].resolve({ version: 'old', warning: '' });
+  await early;
+  assert.match(h.e.prPreview.textContent, /19:05/);
+  assert.equal(h.e.mSend.textContent, 'Send for admin review');
+  assert.equal(h.posts.length, 0);
+  const invalid = h.e.prEventDate.listeners.input();
+  waiting[2].reject(Error('Check failed'));
+  await invalid;
+  assert.equal(h.e.mSend.disabled, true);
+  assert.equal(h.e.prRetry.hidden, false);
+  const retry = h.e.prRetry.listeners.click();
+  waiting[3].resolve({ version: 'ok', date: '2026-06-01', warning: '' });
+  await retry;
+  assert.match(h.e.prPreview.textContent, /No punch conflict/);
+  await h.e.mSend.listeners.click();
+  assert.equal(h.posts[0].payload.preview_version, 'ok');
+  assert.equal(h.posts[0].payload.reason, 'Personal reason');
 });

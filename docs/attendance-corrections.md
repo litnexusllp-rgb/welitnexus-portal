@@ -1,43 +1,68 @@
 # Attendance correction approvals
 
-An attendance day is a shift day in the office timezone, including the next
-calendar day's times before the attendance cutover (08:00 by default).
+## Before sending a request
 
-Employees choose **Correct a recorded punch** and select the original event,
-or **Add a missed punch**. Correcting a punch changes only its timestamp. It
-keeps the event ID, employee, event type, shift day, device and original note.
-The employee's reason and the admin's decision/note remain on the request.
+Open **Clock → Request a correction** and check the recorded times. Choose
+**Correct a recorded punch** to move an existing punch or **Add a missed
+punch** if one is missing. The preview checks your proposed change against
+your recorded workday. It does not create a request or notify an admin.
 
-Submission records `operation`, `target_event_id` and an `original_event`
-snapshot. An EDIT must refer to the signed-in employee's event on the selected
-day with the selected type. The employee event-list endpoint ignores user IDs
-and returns only the signed-in user's punches, with office-zone times.
+If there is a conflict, correct the selection or time. If several punches
+need to change together, explain the issue and choose **Send for admin
+review**. If attendance changed while you filled out the form, check again
+before sending. Other pending requests only affect attendance after approval.
 
-Approval takes a SQLite immediate transaction before reading the request and
-checking its pending status. It checks the original event still matches its
-snapshot, updates that event (or inserts for ADD), and validates the entire
-day's sequence. A correction must remain strictly between its neighboring
-punches. Failed validation rolls back the event, decision, audit and notification.
-Repeat/competing approvals return 409 and cannot apply or notify twice.
+## Reviewing a conflict
 
-`punch_request_changes` holds one row per approved request: the event ID,
-before/after JSON (before is NULL for an addition), deciding admin and timestamp.
-The record retains the event ID even if a separate admin action later deletes
-the event. Reports and KPIs continue to derive time from the corrected event
-stream, so no duplicate interval or separate payroll adjustment is introduced.
+From **Clock** or the dashboard’s **Live attendance and corrections** section,
+find **Attendance correction requests** and choose **Review**. If a quick
+approval conflicts with the recorded sequence, the portal opens review
+automatically. Each review covers one request and one employee’s workday.
 
-The startup migration adds nullable columns and the audit table without
-rewriting attendance or deleting requests. Requests from older clients capture
-a unique matching event and its snapshot at submission. Already-pending legacy
-requests lack that original snapshot: approval updates a unique same-user,
-same-day, same-type event, or inserts when none exists. Multiple matching
-events return 409 with instructions to cancel and resubmit using an explicit
-target. Historical before/after values cannot be reconstructed for decisions
-made before this feature.
+1. Compare the request and reason with the original punches. The displayed
+   timezone belongs to that workday. Use the actual calendar date for a punch
+   after midnight.
+2. Use the requested time on the correct existing punch, or add a punch if it
+   is missing. A request to correct a specific punch keeps that punch’s identity.
+   Remove duplicates only after verifying them. Use **Undo** to restore a
+   removal before saving. A break request can change only break punches.
+3. Review the changes, enter an optional note for the employee, and choose
+   **Save & approve**. **Cancel** discards the draft. Other requests for the same
+   day stay pending until reviewed separately.
 
-Regression tests use temporary SQLite databases and local HTTP servers only.
-They cover OUT/IN/break edits, multiple breaks, missing punches, invalid order,
-equal timestamps, overnight shifts, stale/deleted targets, authorization,
-rejection/cancellation, repeated approvals, migration persistence, reporting
-totals and frontend selection/error handling. Run with Node 20: `npm ci`,
-then `npm test`.
+For example, if a break already ends at 7:06 PM and the employee requested a
+missing end at 6:38 PM, use 6:38 PM on the existing end if that is the correct
+time. If the requested end is already recorded in that minute, review can
+confirm it without adding another punch or rounding the recorded seconds.
+
+**Correction history** shows the complete original and approved sequences,
+including removed punches, their break details, the reviewer, timestamp and
+note. Full timelines start with approvals made after this release. Earlier
+audit records are retained. No historical timeline is inferred.
+
+## Data integrity
+
+Employee submissions capture the operation, requested instant and original
+event for a targeted edit. A quick approval retains the original neighbor
+checks. For older requests without a target, quick approval matches only a
+unique event or inserts a missing one. Multiple candidates require review.
+
+Admin review reads the request, workday settings and punches together with
+a version identifier. The approval transaction rechecks pending status,
+the original edit target and the reviewed version under a SQLite write lock.
+If attendance changes during review, reopen the request. If the original edit
+target has already changed or disappeared, a fresh request is needed.
+
+Only explicit moves, removals and additions are applied. Moves retain the ID,
+metadata and break details. The final sequence must include the requested
+punch, keep retained punches in order, pass workday validation and avoid
+cross-day overlap. A failed save rolls back all changes, including the
+decision, audit and notifications. Reports use the resulting event stream.
+
+The existing `punch_request_changes` table records the primary event and
+reviewer. The additive `punch_review_history` table stores both full workday
+snapshots in the recorded timezone for quick and reviewed approvals. It
+requires no changes to existing events or historical approvals.
+
+Run `npm ci` and `npm test` with Node 20. Tests use local HTTP servers and
+temporary databases.
