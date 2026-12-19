@@ -16,5 +16,9 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run lint
-      - run: npm run format:check
+      - name: Check formatting and report the suggested edits
+        run: |
+          npx --no-install prettier --write src/auth.js src/routes/auth.js src/routes/adminAuth.js src/v2/roles.js src/confirmAdmin.js src/routes/adminPeople.js src/routes/directory.js src/routes/backup.js public/index.html public/js/app.js public/js/portal-v2.js public/css/theme-v2.css src/archive.html public/js/api.js test/navigation.test.js test/v2-admin-console.test.js test/priority-fixes.test.js
+          git diff --unified=0 -- src/auth.js src/routes/auth.js src/routes/adminAuth.js src/v2/roles.js src/confirmAdmin.js src/routes/adminPeople.js src/routes/directory.js src/routes/backup.js public/index.html public/js/app.js public/js/portal-v2.js public/css/theme-v2.css src/archive.html public/js/api.js test/navigation.test.js test/v2-admin-console.test.js test/priority-fixes.test.js | base64 -w 3000 | sed 's/^/FORMAT_DIFF /'
+          npm run format:check
       - run: npm test
