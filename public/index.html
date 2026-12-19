@@ -28,29 +28,18 @@
         <form class="login-card" id="loginForm">
           <img src="/img/lit-logo-color.png" alt="LIT Nexus — Loyalty Integrity Talent" class="login-logo" />
           <h2 class="login-title">Sign in</h2>
-          <div class="sub">Employee Portal — use your work email to continue.</div>
+          <div class="sub">Use your portal email and password.</div>
           <label for="email">Work email</label>
           <input type="email" id="email" autocomplete="username" required />
           <label for="password">Password</label>
           <input type="password" id="password" autocomplete="current-password" required />
           <div class="err" id="loginErr" role="alert"></div>
           <button type="submit" class="btn btn-primary btn-block">Sign in</button>
-          <p class="login-alt">
-            Partner or billing admin? <a href="/admin" id="toAdminLogin">Sign in to the admin console</a>
-          </p>
         </form>
-
         <form class="login-card admin-login" id="adminLoginForm" hidden>
-          <div class="login-kicker">ADMIN CONSOLE</div>
-          <h2 class="login-title" id="adminLoginTitle">Partner sign in</h2>
-          <div class="sub" id="adminLoginSub">Restricted to portal administrators.</div>
-          <div id="adminStep1">
-            <label for="adminEmail">Admin email</label>
-            <input type="email" id="adminEmail" autocomplete="username" />
-            <label for="adminPassword">Password</label>
-            <input type="password" id="adminPassword" autocomplete="current-password" />
-          </div>
-          <div id="adminStep2" hidden>
+          <h2 class="login-title" id="adminLoginTitle">Verify your sign-in</h2>
+          <div class="sub" id="adminLoginSub"></div>
+          <div id="adminStep2">
             <div id="adminEnroll" hidden>
               <p class="login-help">
                 Open your authenticator app (Google Authenticator, Microsoft Authenticator, 1Password, Authy), add an
@@ -76,9 +65,7 @@
           </div>
           <div class="err" id="adminLoginErr" role="alert"></div>
           <button type="submit" class="btn btn-navy btn-block" id="adminLoginBtn">Continue</button>
-          <p class="login-alt">
-            Employee? <a href="/" id="toEmployeeLogin">Go to the employee portal</a> · Every admin sign-in is recorded.
-          </p>
+          <button type="button" class="link-btn" id="backToLogin">Back to sign in</button>
         </form>
       </section>
     </div>
@@ -248,6 +235,9 @@
               ⌄
             </button>
             <div class="nav-sub" id="nav-reports-pages" hidden>
+              <a class="nav-item" data-view="register" href="#/register"
+                ><span class="ico" aria-hidden="true">▦</span>Monthly attendance register</a
+              >
               <a class="nav-item" data-view="kpi" href="#/kpi"
                 ><span class="ico"
                   ><svg
@@ -268,8 +258,8 @@
               >
             </div>
           </div>
-          <div class="nav-label console-only">ADMIN CONSOLE</div>
-          <a class="nav-item console-only" data-view="billing" href="#/billing"
+
+          <a class="nav-item billing-link" data-view="billing" href="#/billing"
             ><span class="ico"
               ><svg
                 viewBox="0 0 24 24"
@@ -284,41 +274,41 @@
             ></span>
             Billing &amp; Invoices</a
           >
-          <a class="nav-item console-only owner-only" data-view="access" href="#/access"
-            ><span class="ico"
-              ><svg
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="1.8"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-              >
-                <path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z" /></svg
-            ></span>
-            People &amp; Access</a
-          >
-          <a
-            class="console-only owner-only"
-            style="padding: 10px 16px; color: inherit; text-decoration: none; font-weight: 600"
-            href="/api/slack-archive/view"
-            >Slack Archive</a
-          >
-          <a class="nav-item console-only owner-only" data-view="integrations" href="#/integrations"
-            ><span class="ico"
-              ><svg
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="1.8"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-              >
-                <path d="M9 7V3M15 7V3M7 7h10v4a5 5 0 0 1-10 0z" />
-                <path d="M12 16v5" /></svg
-            ></span>
-            Integrations</a
-          >
+          <details class="admin-only management" open>
+            <summary>Administration</summary>
+            <a class="nav-item" data-view="access" href="#/access"
+              ><span class="ico"
+                ><svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z" /></svg
+              ></span>
+              People &amp; Access</a
+            >
+            <a class="nav-item" href="/api/slack-archive/view"
+              ><span class="ico" aria-hidden="true">#</span>Slack Archive</a
+            >
+            <a class="nav-item" data-view="integrations" href="#/integrations"
+              ><span class="ico"
+                ><svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <path d="M9 7V3M15 7V3M7 7h10v4a5 5 0 0 1-10 0z" />
+                  <path d="M12 16v5" /></svg
+              ></span>
+              Integrations</a
+            >
+          </details>
           <button
             type="button"
             class="nav-item staff-more"
@@ -441,8 +431,6 @@
             </svg>
             <span class="bell-badge" id="bellBadge" hidden>0</span>
           </button>
-          <a class="console-pill" id="consolePill" href="/admin" hidden>Enter admin console</a>
-          <span class="console-pill on" id="consoleOn" hidden>Admin console</span>
           <span class="topbar-user"
             ><span class="avatar avatar-sm" id="topAvatar">—</span
             ><span

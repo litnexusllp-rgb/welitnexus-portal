@@ -16,7 +16,7 @@
       (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c],
     );
   const isAdmin = () => ME && ME.role === 'ADMIN';
-  const inConsole = () => Boolean(ACCESS && ACCESS.console && ACCESS.adminLevel);
+  const hasPrivilegedSession = () => Boolean(ACCESS && ACCESS.console && ACCESS.adminLevel);
   const isAdminPath = () => /^\/admin\/?$/.test(window.location.pathname);
   const fmtMins = (m) => `${Math.floor(m / 60)}h ${m % 60}m`;
   const attendanceTime = (ts, timezone) =>
@@ -335,8 +335,7 @@
       const { user, access } = await api.get('/auth/me');
       ME = user;
       ACCESS = access || ACCESS;
-      // Visiting /admin without an admin console session asks for the second login.
-      if (isAdminPath() && !inConsole() && ACCESS.adminLevel) return showLogin();
+      if (ACCESS.adminLevel && !hasPrivilegedSession()) return showLogin();
       showApp();
     } catch (_e) {
       showLogin();
@@ -347,87 +346,89 @@
     window.WorkTime.disconnect();
     $('#loginWrap').style.display = 'grid';
     $('#app').classList.remove('show');
-    const admin = isAdminPath();
-    document.body.classList.remove('in-console', 'console-owner');
-    $('#loginForm').hidden = admin;
-    $('#adminLoginForm').hidden = !admin;
-    document.body.classList.toggle('admin-login-mode', admin);
-    $('.login-brand-title').textContent = admin
-      ? 'Admin console for partners and billing.'
-      : 'Your workday, all in one place.';
-    $('.login-brand-sub').textContent = admin
-      ? 'People, payroll, billing and integrations.'
-      : 'Clock in, request time off, track tasks and download pay stubs.';
-    document.title = admin ? 'Admin console sign in · LIT Nexus' : 'Sign in · LIT Nexus Workforce Portal';
-    if (admin) resetAdminLogin();
+    if (ME?.email) $('#email').value = ME.email;
+    ME = null;
+    ACCESS = { adminLevel: null, console: false };
+    document.body.classList.remove('is-admin', 'has-billing');
+    document.title = 'Sign in · LIT Nexus Workforce Portal';
+    resetLogin();
   }
-
-  // ---------- Admin console sign-in (password; a 6-digit code only if ADMIN_2FA=required) ----------
   let adminChallenge = null;
-  function resetAdminLogin() {
+  function resetLogin() {
     adminChallenge = null;
-    $('#adminStep1').hidden = false;
-    $('#adminStep2').hidden = true;
-    $('#adminEnroll').hidden = true;
-    $('#adminLoginTitle').textContent = 'Partner sign in';
-    $('#adminLoginSub').textContent = 'Restricted to portal administrators.';
-    $('#adminLoginBtn').textContent = 'Sign in';
-    $('#adminLoginErr').textContent = '';
-    if (ME && ME.email) $('#adminEmail').value = ME.email;
+    $('#loginForm').hidden = false;
+    $('#adminLoginForm').hidden = true;
+    $('#adminSecret').textContent = '';
+    $('#adminOtpLink').removeAttribute('href');
+    $('#adminBackup').value = '';
+    $('#adminCode').value = '';
+    $('#adminBackupWrap').open = false;
+    $('#password').value = '';
   }
-  $('#adminLoginForm').addEventListener('submit', async (e) => {
+  $('#backToLogin').addEventListener('click', resetLogin);
+  $('#loginForm').addEventListener('submit', async (e) => {
     e.preventDefault();
-    $('#adminLoginErr').textContent = '';
-    const btn = $('#adminLoginBtn');
-    btn.disabled = true;
+    $('#loginErr').textContent = '';
+    const submit = e.currentTarget.querySelector('button[type=submit]');
+    submit.disabled = true;
     try {
-      if (!adminChallenge) {
-        const r = await api.post('/admin/auth/login', {
-          email: $('#adminEmail').value,
-          password: $('#adminPassword').value,
-        });
-        if (r.ok) return finishAdminLogin(r);
-        adminChallenge = r.challengeId;
-        $('#adminStep1').hidden = true;
-        $('#adminStep2').hidden = false;
-        $('#adminEnroll').hidden = r.step !== 'enroll';
-        $('#adminBackupWrap').hidden = r.step === 'enroll';
-        if (r.step === 'enroll') {
-          $('#adminSecret').textContent = r.secret.replace(/(.{4})/g, '$1 ').trim();
-          $('#adminOtpLink').href = r.otpauth;
-          $('#adminLoginTitle').textContent = 'Set up 2-step verification';
-          $('#adminLoginSub').textContent = 'One-time setup.';
-        } else {
-          $('#adminLoginTitle').textContent = 'Verify it\u2019s you';
-          $('#adminLoginSub').textContent = 'Enter the 6-digit code from your authenticator app.';
-        }
-        btn.textContent = 'Verify & open console';
-        $('#adminCode').value = '';
-        $('#adminCode').focus();
+      const r = await api.post('/auth/login', { email: $('#email').value, password: $('#password').value });
+      $('#password').value = '';
+      if (r.user) return finishLogin(r);
+      if (!r.challengeId) throw Error('Please sign in again.');
+      adminChallenge = r.challengeId;
+      $('#loginForm').hidden = true;
+      $('#adminLoginForm').hidden = false;
+      $('#adminLoginErr').textContent = '';
+      $('#adminEnroll').hidden = r.step !== 'enroll';
+      $('#adminBackupWrap').hidden = r.step === 'enroll';
+      if (r.step === 'enroll') {
+        $('#adminSecret').textContent = r.secret.replace(/(.{4})/g, '$1 ').trim();
+        $('#adminOtpLink').href = r.otpauth;
+        $('#adminLoginTitle').textContent = 'Set up 2-step verification';
+        $('#adminLoginSub').textContent = 'One-time setup.';
       } else {
-        const backup = $('#adminBackup').value.trim();
-        const r = await api.post(
-          '/admin/auth/verify',
-          backup
-            ? { challengeId: adminChallenge, backupCode: backup }
-            : { challengeId: adminChallenge, code: $('#adminCode').value.replace(/\s+/g, '') },
-        );
-        finishAdminLogin(r);
+        $('#adminLoginTitle').textContent = 'Verify it\u2019s you';
+        $('#adminLoginSub').textContent = 'Enter the 6-digit code from your authenticator app.';
       }
+      $('#adminLoginBtn').textContent = 'Verify and sign in';
+      $('#adminCode').value = '';
+      $('#adminCode').focus();
     } catch (err) {
-      $('#adminLoginErr').textContent = err.message;
-      if (/expired|start again/i.test(err.message)) resetAdminLogin();
+      $('#loginErr').textContent = err.message;
     } finally {
-      btn.disabled = false;
+      submit.disabled = false;
     }
   });
-  function finishAdminLogin(r) {
+  $('#adminLoginForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!adminChallenge) return;
+    const btn = $('#adminLoginBtn');
+    btn.disabled = true;
+    $('#backToLogin').disabled = true;
+    try {
+      const backup = $('#adminBackup').value.trim();
+      const r = await api.post('/admin/auth/verify', {
+        challengeId: adminChallenge,
+        ...(backup ? { backupCode: backup } : { code: $('#adminCode').value.trim() }),
+      });
+      finishLogin(r);
+    } catch (err) {
+      $('#adminLoginErr').textContent = err.message;
+      if (/expired|start again/i.test(err.message)) {
+        resetLogin();
+        $('#loginErr').textContent = err.message;
+      }
+    } finally {
+      btn.disabled = false;
+      $('#backToLogin').disabled = false;
+    }
+  });
+  function finishLogin(r) {
+    resetLogin();
     ME = r.user;
-    ACCESS = r.access;
-    $('#adminPassword').value = '';
-    $('#adminCode').value = '';
-    $('#adminBackup').value = '';
-    window.history.replaceState(null, '', '/#/' + (ACCESS.adminLevel === 'BILLING' ? 'billing' : 'dashboard'));
+    ACCESS = r.access || { adminLevel: null, console: false };
+    if (!window.location.hash && ACCESS.adminLevel === 'BILLING') window.history.replaceState(null, '', '/#/billing');
     showApp();
     if (r.backupCodes) {
       modal(`<h3>Save your backup codes</h3>
@@ -437,28 +438,11 @@
       $('#mDone').addEventListener('click', closeModal);
     }
   }
-  $('#toAdminLogin').addEventListener('click', (e) => {
-    e.preventDefault();
-    window.history.pushState(null, '', '/admin');
-    showLogin();
-  });
-  $('#toEmployeeLogin').addEventListener('click', (e) => {
-    e.preventDefault();
-    window.history.pushState(null, '', '/');
-    if (ME) {
-      showApp();
-    } else showLogin();
-  });
-  window.addEventListener('popstate', () => {
-    if (!ME || (isAdminPath() && !inConsole())) showLogin();
-  });
-
   function showApp() {
     $('#loginWrap').style.display = 'none';
     $('#app').classList.add('show');
     document.body.classList.toggle('is-admin', isAdmin());
-    document.body.classList.toggle('in-console', inConsole());
-    document.body.classList.toggle('console-owner', inConsole() && ACCESS.adminLevel === 'OWNER');
+    document.body.classList.toggle('has-billing', hasPrivilegedSession());
     if (isAdminPath()) window.history.replaceState(null, '', '/' + (window.location.hash || '#/dashboard'));
     $('#topName').textContent = ME.name;
     $('#topRole').textContent =
@@ -468,8 +452,6 @@
           ? 'Billing admin'
           : ME.title || 'Employee';
     $('#topAvatar').textContent = initials(ME.name || '?');
-    $('#consolePill').hidden = !ACCESS.adminLevel || inConsole();
-    $('#consoleOn').hidden = !inConsole();
     $('#meName').textContent = ME.name;
     $('#meRole').textContent = `${ME.title || ME.role} · ${ME.department || '—'}`;
     startNotifications();
@@ -479,23 +461,6 @@
       if (!shown) checkFridayReminder();
     });
   }
-
-  $('#loginForm').addEventListener('submit', async (e) => {
-    e.preventDefault();
-    $('#loginErr').textContent = '';
-    try {
-      const { user } = await api.post('/auth/login', { email: $('#email').value, password: $('#password').value });
-      ME = user;
-      try {
-        ACCESS = (await api.get('/auth/me')).access || ACCESS;
-      } catch (_e) {
-        /* keep defaults */
-      }
-      showApp();
-    } catch (err) {
-      $('#loginErr').textContent = err.message;
-    }
-  });
 
   // Confirm both end-of-day updates on every sign-out attempt, for every role.
   let signingOut = false;
@@ -660,7 +625,7 @@
   navigation.addEventListener('click', (e) => {
     const link = e.target.closest('a.nav-item');
     // Let the browser handle Command/Ctrl-click, Shift-click and middle-click.
-    if (!link || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    if (!link?.dataset.view || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     e.preventDefault();
     navigate(link.dataset.view);
   });
@@ -676,10 +641,23 @@
       showStaffMore(false);
     }
     if (!Object.prototype.hasOwnProperty.call(VIEWS, view)) view = 'dashboard';
-    const restricted = ['clients', 'kpi', 'reports', 'admin', 'bonuses', 'operations', 'taskreview', 'late-requests'];
+    const restricted = [
+      'clients',
+      'kpi',
+      'reports',
+      'register',
+      'admin',
+      'bonuses',
+      'operations',
+      'taskreview',
+      'late-requests',
+    ];
     if (restricted.includes(view) && !isAdmin()) view = 'dashboard';
-    // Admin console pages need the second (admin console) sign-in.
-    if (['billing', 'access', 'integrations'].includes(view) && !(typeof inConsole === 'function' && inConsole()))
+    // Billing is available to owners and delegated billing users only.
+    if (
+      ['billing', 'access', 'integrations'].includes(view) &&
+      !(typeof hasPrivilegedSession === 'function' && hasPrivilegedSession())
+    )
       view = 'dashboard';
     if (['access', 'integrations'].includes(view) && ACCESS.adminLevel !== 'OWNER') view = 'dashboard';
     const employeeAliases = {
@@ -703,6 +681,8 @@
     });
     const selected = document.querySelector('.nav-item.active');
     navGroups.forEach((button) => showNavGroup(button, isAdmin() && button.parentElement.contains(selected)));
+    const group = selected?.closest?.('details.management');
+    if (group) group.open = true;
     document.title = (selected ? selected.textContent.trim() + ' · ' : '') + 'WeLitNexus Portal';
     const topTitle = $('#topTitle');
     if (topTitle) topTitle.textContent = selected ? selected.textContent.trim() : 'Home';
@@ -4380,14 +4360,44 @@
   });
   const startOfMonthISO = () => todayISO().slice(0, 8) + '01';
 
+  VIEWS.register = () => {
+    if (!isAdmin()) return navigate('dashboard');
+    setMain(
+      'Monthly attendance register',
+      'Review team attendance and mark working weekends for the whole company.',
+      `       <div class="section">
+         <div class="toolbar"><label for="regMonth">Attendance month</label>
+           <div class="row-actions"><input type="month" id="regMonth" value="${thisMonthISO()}" style="padding:8px 10px;border:1px solid var(--line);border-radius:8px;">
+             <button class="btn btn-ghost btn-sm" id="regCsvBtn">Export CSV</button></div></div>
+         <div class="row-actions" style="margin-bottom:10px;align-items:center;flex-wrap:wrap;">
+           <label for="wdDate">Working weekend</label>
+           <input type="date" id="wdDate" style="padding:7px 9px;border:1px solid var(--line);border-radius:8px;">
+           <button class="btn btn-ghost btn-sm" id="wdAdd">Mark as working day</button>
+           <span id="wdList" style="display:flex;gap:6px;flex-wrap:wrap;"></span>
+         </div>
+         <p class="page-sub" style="margin:0 0 12px;">P = present · L = leave · ½ = half-day leave · H = holiday · ½H/P, A, L or W = half-day holiday + remaining half · W = weekend · A = absent · — = outside employment · ? = employment dates need review · ! = invalid punches · · = upcoming</p>
+         <div id="regGrid" style="overflow-x:auto;"></div>
+       </div>`,
+    );
+    $('#regMonth').addEventListener('change', loadRegister);
+    $('#regCsvBtn').addEventListener('click', exportRegisterCsv);
+    $('#wdAdd').addEventListener('click', addWorkingDay);
+    loadRegister();
+  };
   VIEWS.reports = async () => {
     if (!isAdmin()) return navigate('dashboard');
-    await loadLookups();
-    const reportPeople = (await api.get('/users/manage')).users;
     setMain(
       'Reports',
-      'Attendance reports for the team. Pick a person and dates, or view the whole-month register.',
-      `<div class="section">
+      'Attendance and working weekends.',
+      '<a class="btn btn-primary" href="#/register">Monthly attendance register</a>',
+    );
+    await loadLookups();
+    const reportPeople = (await api.get('/users/manage')).users;
+    if (viewFromAddress() !== 'reports') return;
+    setMain(
+      'Reports',
+      'Review a single employee or open the team register to set working weekends.',
+      `<a class="btn btn-primary" style="margin-bottom:20px" href="#/register">Monthly attendance register</a><div class="section">
          <div class="toolbar"><h2 style="margin:0;color:var(--navy);">Attendance — by employee</h2>
            <button class="btn btn-ghost btn-sm" id="empCsvBtn">Export CSV</button></div>
          <div class="form-row" style="max-width:680px;">
@@ -4401,36 +4411,21 @@
          <div id="repTotals" style="margin:14px 0;"></div>
          <div id="repTable"></div>
        </div>
-       <div class="section" style="margin-top:34px;">
-         <div class="toolbar"><h2 style="margin:0;color:var(--navy);">Monthly attendance register</h2>
-           <div class="row-actions"><input type="month" id="regMonth" value="${thisMonthISO()}" style="padding:8px 10px;border:1px solid var(--line);border-radius:8px;">
-             <button class="btn btn-ghost btn-sm" id="regCsvBtn">Export CSV</button></div></div>
-         <div class="row-actions" style="margin-bottom:10px;align-items:center;flex-wrap:wrap;">
-           <span style="font-size:.84rem;color:var(--slate);">Working weekend (e.g. 1st Saturday):</span>
-           <input type="date" id="wdDate" style="padding:7px 9px;border:1px solid var(--line);border-radius:8px;">
-           <button class="btn btn-ghost btn-sm" id="wdAdd">Mark as working day</button>
-           <span id="wdList" style="display:flex;gap:6px;flex-wrap:wrap;"></span>
-         </div>
-         <p class="page-sub" style="margin:0 0 12px;">P = present · L = leave · ½ = half-day leave · H = holiday · ½H/P, A, L or W = half-day holiday + remaining half · W = weekend · A = absent · — = outside employment · ? = employment dates need review · ! = invalid punches · · = upcoming</p>
-         <div id="regGrid" style="overflow-x:auto;"></div>
-       </div>`,
+`,
     );
     $('#repRun').addEventListener('click', loadEmpReport);
     $('#empCsvBtn').addEventListener('click', exportEmpCsv);
-    $('#regMonth').addEventListener('change', loadRegister);
-    $('#regCsvBtn').addEventListener('click', exportRegisterCsv);
-    $('#wdAdd').addEventListener('click', addWorkingDay);
     loadEmpReport();
-    loadRegister();
   };
-
   let EMP_REPORT = null;
   async function loadEmpReport() {
+    if (!$('#repUser')) return;
     try {
       const uid = $('#repUser').value,
         start = $('#repStart').value,
         end = $('#repEnd').value;
       const data = await api.get(`/reports/attendance?user_id=${uid}&start=${start}&end=${end}`);
+      if (!$('#repUser') || $('#repUser').value !== String(uid)) return;
       EMP_REPORT = data;
       const t = data.totals;
       $('#repTotals').innerHTML =
@@ -4752,9 +4747,11 @@
 
   let REGISTER = null;
   async function loadRegister() {
+    if (!$('#regMonth')) return;
     try {
       const month = $('#regMonth').value || thisMonthISO();
       const data = await api.get(`/reports/register?month=${month}`);
+      if (!$('#regMonth') || ($('#regMonth').value || thisMonthISO()) !== month) return;
       REGISTER = data;
       const workingSet = {};
       (data.workingDays || []).forEach((w) => {
@@ -4825,6 +4822,7 @@
     if (!date) return toast('Pick a date', true);
     try {
       await api.post('/workingdays', { date });
+      if ($('#regMonth')) $('#regMonth').value = date.slice(0, 7);
       toast('Marked as working day ✓');
       loadRegister();
       loadEmpReport();

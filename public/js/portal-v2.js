@@ -787,7 +787,7 @@
     let show = 'active';
     ctx.setMain(
       'People & Access',
-      'Add employees, choose who can use the admin console, and remove people safely.',
+      'Add employees, manage permissions and review account activity.',
       `
       <div class="toolbar wrap"><div class="chips" id="pplFilter"><button type="button" class="chip on" data-s="active">Active</button><button type="button" class="chip" data-s="admins">Admins</button><button type="button" class="chip" data-s="former">Former employees</button></div>
         <span class="topbar-spacer"></span><button class="btn btn-ghost" id="auditBtn">Audit log</button><button class="btn btn-navy" id="addPerson">+ Add employee</button></div>
@@ -844,8 +844,7 @@
         .querySelectorAll('[data-reset]')
         .forEach((b) =>
           b.addEventListener('click', async () => {
-            if (!window.confirm('Reset 2-step verification? They will set it up again at their next admin sign-in.'))
-              return;
+            if (!window.confirm('Reset 2-step verification? They will set it up again at their next sign-in.')) return;
             try {
               await api.post(`/admin/auth/reset-2fa/${b.dataset.reset}`);
               toast('2-step reset');
@@ -916,24 +915,23 @@
       ctx.modal(`<h3>Add employee</h3>
         <div class="form-row"><div class="field"><label>Full name</label><input id="apName"></div><div class="field"><label>Work email</label><input id="apEmail" type="email" placeholder="name@welitnexus.com"></div></div>
         <div class="form-row"><div class="field"><label>Job title</label><input id="apTitle"></div><div class="field"><label>Department</label><input id="apDept"></div></div>
-        <div class="form-row"><div class="field"><label>Start date</label><input id="apStart" type="date"></div><div class="field"><label>Temporary password</label><input id="apPw" placeholder="min 10 characters"></div></div>
+        <div class="form-row"><div class="field"><label>Start date</label><input id="apStart" type="date"></div><div class="field"><label>Temporary password</label><input id="apPw" type="password" autocomplete="new-password" placeholder="min 10 characters"></div></div>
         <div class="form-row one"><div class="field"><label>Portal access</label><select id="apAccess"><option value="EMPLOYEE">Employee portal</option><option value="BILLING">Admin — billing &amp; invoices only</option><option value="OWNER">Admin — full (partners)</option></select></div></div>
         <p class="page-sub">Share the temporary password privately; they can change it from Account › Change password. Salary and shift details can be added in Employees › Personal information.</p>
         <div class="modal-actions"><button class="btn btn-ghost" id="mCancel">Cancel</button><button class="btn btn-primary" id="mSave">Add employee</button></div>`);
       $('#mCancel').addEventListener('click', ctx.closeModal);
       $('#mSave').addEventListener('click', async () => {
         try {
-          const r = await api.post('/users', {
+          await api.post('/users', {
             name: $('#apName').value.trim(),
             email: $('#apEmail').value.trim(),
             title: $('#apTitle').value,
             department: $('#apDept').value,
             join_date: $('#apStart').value || '',
             password: $('#apPw').value,
-            role: 'EMPLOYEE',
+            role: $('#apAccess').value === 'OWNER' ? 'ADMIN' : 'EMPLOYEE',
+            billingAccess: $('#apAccess').value === 'BILLING',
           });
-          if ($('#apAccess').value !== 'EMPLOYEE')
-            await api.put(`/admin/people/${r.user.id}/access`, { level: $('#apAccess').value });
           ctx.closeModal();
           toast('Employee added ✓');
           load();
@@ -990,8 +988,8 @@
     const code = (v) => (v ? `<code>${esc(v)}</code>` : '<em>set PUBLIC_BASE_URL first</em>');
     $('#intRoot').innerHTML = `<div class="int-grid">
       <section class="card"><h2 class="card-title">Security</h2><ul class="checklist">
-        ${s.twoStep ? row(true, '2-step codes for the admin console', 'ADMIN_2FA=required') : ''}
-        ${row(s.adminConsoleRequired, 'All admin pages require the admin console sign-in', 'ADMIN_CONSOLE_REQUIRED=on')}
+        ${s.twoStep ? row(true, 'Two-step verification for admins', 'ADMIN_2FA=required') : ''}
+        ${row(true, 'One portal sign-in with role-based access', 'Enabled')}
         ${row(s.encryptionKey, 'Encryption key for stored sign-ins', 'INTEGRATIONS_KEY (32+ random characters)')}
         ${row(Boolean(s.publicBaseUrl), 'Public address', `PUBLIC_BASE_URL ${s.publicBaseUrl ? '= ' + esc(s.publicBaseUrl) : ''}`)}</ul></section>
       <section class="card"><h2 class="card-title">Slack</h2><ul class="checklist">

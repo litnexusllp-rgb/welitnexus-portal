@@ -64,7 +64,7 @@ function harness(hash = '#/myperf', admin = false) {
 }
 test('each sidebar section is a native link with a distinct address', () => {
   const h = harness();
-  assert.equal(h.links.length, 20);
+  assert.equal(h.links.length, 21);
   assert.ok(h.links.some((link) => link.dataset.view === 'worktime'));
   for (const l of h.links) assert.ok(html.includes(`href="#/${l.dataset.view}"`));
   assert.match(app, /navigate\(viewFromAddress\(\), true\)/);
@@ -147,6 +147,16 @@ test('legacy employee links select their new section and canonicalize the addres
   for (const old of ['myperf', 'leaves', 'salaries']) assert.ok(!html.includes(`data-view="${old}"`));
 });
 
+test('register deep link is restricted to administrators and there is only one password form', () => {
+  const owner = harness('#/register', true);
+  owner.c.navigate('register', true);
+  assert.equal(owner.renders.at(-1), 'register');
+  const employee = harness('#/register');
+  employee.c.navigate('register', true);
+  assert.equal(employee.renders.at(-1), 'dashboard');
+  assert.equal((html.match(/autocomplete="current-password"/g) || []).length, 1);
+  assert.doesNotMatch(html, /Enter admin console|toAdminLogin|adminPassword/);
+});
 test('phone layout never reveals admin-only menu groups to staff', () => {
   const css = fs.readFileSync(path.join(__dirname, '../public/css/portal.css'), 'utf8');
   // Reports sits in an admin-only group. A staff-only display rule for menu

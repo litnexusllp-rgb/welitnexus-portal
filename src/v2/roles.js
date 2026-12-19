@@ -36,8 +36,7 @@ function audit(req, action, target = '', detail = {}) {
   );
 }
 
-// The admin console requires its own cookie (from signing in at /admin) in
-// addition to the normal session. See src/auth.js loadUser.
+// Check the live account role and the privilege cookie issued at portal sign-in.
 function consoleGuard(levels) {
   return (req, res, next) => {
     if (!req.user) return res.status(401).json({ error: 'Not authenticated' });
@@ -45,7 +44,7 @@ function consoleGuard(levels) {
     if (!level || !levels.includes(level))
       return res.status(403).json({ error: 'You do not have access to this part of the admin console' });
     if (!req.adminConsole)
-      return res.status(403).json({ error: 'Sign in to the admin console to continue', code: 'ADMIN_CONSOLE' });
+      return res.status(403).json({ error: 'Session expired. Please sign in again.', code: 'ADMIN_CONSOLE' });
     req.adminLevel = level;
     next();
   };
