@@ -844,8 +844,7 @@
         .querySelectorAll('[data-reset]')
         .forEach((b) =>
           b.addEventListener('click', async () => {
-            if (!window.confirm('Reset 2-step verification? They will set it up again at their next sign-in.'))
-              return;
+            if (!window.confirm('Reset 2-step verification? They will set it up again at their next sign-in.')) return;
             try {
               await api.post(`/admin/auth/reset-2fa/${b.dataset.reset}`);
               toast('2-step reset');

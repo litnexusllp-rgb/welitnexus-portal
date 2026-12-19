@@ -98,13 +98,16 @@ test('admin console: two-step sign-in, roles, people and billing', async (t) => 
 
   // The unified login requires MFA before either cookie is issued.
   const plain = jar();
-  const challenge = await call(base,plain,'POST','/api/auth/login',{email:'partner@example.com',password:'partner-pass-123'});
-  assert.equal(challenge.body.step,'enroll');
-  assert.equal(plain.header(),'');
+  const challenge = await call(base, plain, 'POST', '/api/auth/login', {
+    email: 'partner@example.com',
+    password: 'partner-pass-123',
+  });
+  assert.equal(challenge.body.step, 'enroll');
+  assert.equal(plain.header(), '');
   // Model a leftover portal cookie from a previous release.
-  const auth=require('../src/auth');
-  const user=db.prepare("SELECT * FROM users WHERE email='partner@example.com'").get();
-  plain.header=()=>auth.COOKIE+'='+auth.issueToken(user);
+  const auth = require('../src/auth');
+  const user = db.prepare("SELECT * FROM users WHERE email='partner@example.com'").get();
+  plain.header = () => auth.COOKIE + '=' + auth.issueToken(user);
   const me = await call(base, plain, 'GET', '/api/auth/me');
   assert.equal(me.body.access.adminLevel, 'OWNER');
   assert.equal(me.body.access.console, false);
@@ -148,6 +151,16 @@ test('admin console: two-step sign-in, roles, people and billing', async (t) => 
   assert.equal(ok.status, 200);
   assert.equal(ok.body.backupCodesLeft, 9);
 
+  // Canceling privileged setup must leave the email available for a new employee.
+  const pending = await call(base, owner, 'POST', '/api/users', {
+    name: 'Billing Person',
+    email: 'billing@example.com',
+    password: 'billing-pass-1',
+    role: 'EMPLOYEE',
+    billingAccess: true,
+  });
+  assert.equal(pending.body.code, 'CONFIRM_PASSWORD');
+
   // Add an employee with the existing endpoint, then make them a billing admin.
   const created = await call(base, owner, 'POST', '/api/users', {
     name: 'Billing Person',
@@ -157,13 +170,34 @@ test('admin console: two-step sign-in, roles, people and billing', async (t) => 
   });
   assert.equal(created.status, 200, JSON.stringify(created.body));
   const billingId = created.body.user.id;
-  const confirmation=await call(base,owner,'PUT','/api/admin/people/'+billingId+'/access',{level:'BILLING'});
-  assert.equal(confirmation.body.code,'CONFIRM_PASSWORD');
-  assert.equal((await call(base,owner,'PUT','/api/admin/people/'+billingId+'/access',{level:'BILLING',confirmPassword:'wrong'})).status,403);
-  assert.equal((await call(base,owner,'PUT','/api/users/'+billingId,{role:'ADMIN'})).body.code,'CONFIRM_PASSWORD');
-  assert.equal((await call(base,owner,'DELETE','/api/admin/people/'+billingId,{confirmName:'Billing Person'})).body.code,'CONFIRM_PASSWORD');
+  const confirmation = await call(base, owner, 'PUT', '/api/admin/people/' + billingId + '/access', {
+    level: 'BILLING',
+  });
+  assert.equal(confirmation.body.code, 'CONFIRM_PASSWORD');
   assert.equal(
-    (await call(base, owner, 'PUT', `/api/admin/people/${billingId}/access`, { confirmPassword:'partner-pass-123',level: 'BILLING' })).status,
+    (
+      await call(base, owner, 'PUT', '/api/admin/people/' + billingId + '/access', {
+        level: 'BILLING',
+        confirmPassword: 'wrong',
+      })
+    ).status,
+    403,
+  );
+  assert.equal(
+    (await call(base, owner, 'PUT', '/api/users/' + billingId, { role: 'ADMIN' })).body.code,
+    'CONFIRM_PASSWORD',
+  );
+  assert.equal(
+    (await call(base, owner, 'DELETE', '/api/admin/people/' + billingId, { confirmName: 'Billing Person' })).body.code,
+    'CONFIRM_PASSWORD',
+  );
+  assert.equal(
+    (
+      await call(base, owner, 'PUT', `/api/admin/people/${billingId}/access`, {
+        confirmPassword: 'partner-pass-123',
+        level: 'BILLING',
+      })
+    ).status,
     200,
   );
   const people = await call(base, owner, 'GET', '/api/admin/people');
@@ -269,12 +303,20 @@ test('admin console: two-step sign-in, roles, people and billing', async (t) => 
     'web',
   );
   assert.equal(
-    (await call(base, owner, 'DELETE', `/api/admin/people/${victim}`, { confirmPassword:'partner-pass-123',confirmName: 'wrong' })).status,
+    (
+      await call(base, owner, 'DELETE', `/api/admin/people/${victim}`, {
+        confirmPassword: 'partner-pass-123',
+        confirmName: 'wrong',
+      })
+    ).status,
     400,
   );
   const preview = await call(base, owner, 'GET', `/api/admin/people/${victim}/delete-preview`);
   assert.equal(preview.body.records.punches, 1);
-  const del = await call(base, owner, 'DELETE', `/api/admin/people/${victim}`, { confirmPassword:'partner-pass-123',confirmName: 'Plain Employee' });
+  const del = await call(base, owner, 'DELETE', `/api/admin/people/${victim}`, {
+    confirmPassword: 'partner-pass-123',
+    confirmName: 'Plain Employee',
+  });
   assert.equal(del.status, 200, JSON.stringify(del.body));
   assert.ok(fs.existsSync(path.join(tmp, 'backups', del.body.backupFile)));
   assert.equal(db.prepare('SELECT COUNT(*) n FROM events WHERE user_id=?').get(victim).n, 0);
@@ -283,7 +325,12 @@ test('admin console: two-step sign-in, roles, people and billing', async (t) => 
   // Owners cannot be deleted, and the last owner cannot be demoted.
   const ownerId = db.prepare("SELECT id FROM users WHERE email='partner@example.com'").get().id;
   assert.equal(
-    (await call(base, owner, 'PUT', `/api/admin/people/${ownerId}/access`, { confirmPassword:'partner-pass-123',level: 'EMPLOYEE' })).status,
+    (
+      await call(base, owner, 'PUT', `/api/admin/people/${ownerId}/access`, {
+        confirmPassword: 'partner-pass-123',
+        level: 'EMPLOYEE',
+      })
+    ).status,
     409,
   );
 
@@ -417,8 +464,8 @@ test('admin console: by default the password alone opens it, with no 6-digit cod
     assert.equal(login.body.ok, true);
     assert.equal(login.body.step, undefined);
     assert.equal(login.body.access.console, true);
-    assert.equal((await call(base,j,'GET','/api/slack-archive/view')).status,200);
-    assert.equal((await call(base,j,'GET','/api/reports/register?month=2026-12')).status,200);
+    assert.equal((await call(base, j, 'GET', '/api/slack-archive/view')).status, 200);
+    assert.equal((await call(base, j, 'GET', '/api/reports/register?month=2026-12')).status, 200);
     const people = await call(base, j, 'GET', '/api/admin/people');
     assert.equal(people.status, 200);
     assert.equal(people.body.twoStepRequired, false);

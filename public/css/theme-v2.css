@@ -241,17 +241,48 @@ body.admin-login-mode .login-brand {
   color: var(--slate);
   padding: 14px 0 6px;
 }
-.billing-link { display:none !important; }
-body.has-billing .nav-item.billing-link {display:flex !important;}
-#nav .management > summary {cursor:pointer; padding:11px 12px; color:#cee0ef; font-weight:600;}
-#nav .management > summary:focus-visible {outline:2px solid currentColor;}
-#nav .management .nav-item {padding-left:22px;}
-#nav .management:not([open]) > a {display:none;}
-#nav [data-view="register"] {white-space:normal;line-height:1.35;}
-#confirmAccess {color:var(--navy);background:white;border:0;border-radius:14px;width:min(390px,92vw);padding:25px;}
-#confirmAccess::backdrop {background:rgb(10 29 51 / 55%);}
-#confirmAccess h2 {margin-top:0;}
-#confirmAccess .modal-actions {margin-top:18px;}
+.billing-link {
+  display: none !important;
+}
+body.has-billing .nav-item.billing-link {
+  display: flex !important;
+}
+#nav .management > summary {
+  cursor: pointer;
+  padding: 11px 12px;
+  color: #cee0ef;
+  font-weight: 600;
+}
+#nav .management > summary:focus-visible {
+  outline: 2px solid currentColor;
+}
+#nav .management .nav-item {
+  padding-left: 22px;
+}
+#nav .management:not([open]) > a {
+  display: none;
+}
+#nav [data-view='register'] {
+  white-space: normal;
+  line-height: 1.35;
+}
+#confirmAccess {
+  color: var(--navy);
+  background: white;
+  border: 0;
+  border-radius: 14px;
+  width: min(390px, 92vw);
+  padding: 25px;
+}
+#confirmAccess::backdrop {
+  background: rgb(10 29 51 / 55%);
+}
+#confirmAccess h2 {
+  margin-top: 0;
+}
+#confirmAccess .modal-actions {
+  margin-top: 18px;
+}
 .sidebar .me {
   border-top-color: rgba(255, 255, 255, 0.12);
 }
@@ -1334,5 +1365,4 @@ table.data tr.clickable:focus {
   .nav-label {
     display: none;
   }
-
 }

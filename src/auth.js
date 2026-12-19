@@ -26,13 +26,15 @@ function verifyPassword(plain, hash) {
   return bcrypt.compareSync(plain, hash);
 }
 
-function issueToken(user, privileged=false) {
+function issueToken(user, privileged = false) {
   const current = db.prepare('SELECT session_version FROM users WHERE id = ?').get(user.id);
   if (!current) throw new Error('Cannot issue a session for a missing user');
-  return jwt.sign({ uid: user.id, role: user.role, sv: current.session_version }, JWT_SECRET, { expiresIn: privileged ? ADMIN_TTL_SECONDS : TOKEN_TTL });
+  return jwt.sign({ uid: user.id, role: user.role, sv: current.session_version }, JWT_SECRET, {
+    expiresIn: privileged ? ADMIN_TTL_SECONDS : TOKEN_TTL,
+  });
 }
 
-function setAuthCookie(res, token, privileged=false) {
+function setAuthCookie(res, token, privileged = false) {
   res.cookie(COOKIE, token, {
     httpOnly: true,
     sameSite: 'lax',
@@ -78,7 +80,8 @@ function clearAdminCookie(res) {
 // ADMIN_2FA=required (or on). Off by default: the admin password is enough.
 const twoStepRequired = () => ['required', 'on'].includes(String(process.env.ADMIN_2FA || 'off').toLowerCase());
 
-const consoleRequired = () => twoStepRequired() || String(process.env.ADMIN_CONSOLE_REQUIRED || 'off').toLowerCase() === 'on';
+const consoleRequired = () =>
+  twoStepRequired() || String(process.env.ADMIN_CONSOLE_REQUIRED || 'off').toLowerCase() === 'on';
 
 const getUserById = db.prepare('SELECT * FROM users WHERE id = ? AND active = 1');
 
@@ -106,7 +109,12 @@ function loadUser(req, _res, next) {
   if (consoleToken) {
     try {
       const payload = jwt.verify(consoleToken, JWT_SECRET);
-      if (payload.kind === 'admin-console' && (!twoStepRequired() || payload.mfa === true) && payload.uid === req.user.id && payload.sv === req.user.session_version) {
+      if (
+        payload.kind === 'admin-console' &&
+        (!twoStepRequired() || payload.mfa === true) &&
+        payload.uid === req.user.id &&
+        payload.sv === req.user.session_version
+      ) {
         req.adminConsole = { mfa: Boolean(payload.mfa), exp: payload.exp };
       }
     } catch (_e) {

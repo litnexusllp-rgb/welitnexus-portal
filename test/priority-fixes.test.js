@@ -59,7 +59,15 @@ test('session revocation, transactional corrections and employment-aware reports
     const legacy =
       auth.COOKIE + '=' + require('jsonwebtoken').sign({ uid: employee, role: 'EMPLOYEE' }, process.env.JWT_SECRET);
     assert.equal((await request('auth/me', 'GET', null, legacy)).status, 200);
-    assert.equal((await request(`users/${employee}/password`, 'POST', { confirmPassword:'before123', password: 'after-reset-123' })).status, 200);
+    assert.equal(
+      (
+        await request(`users/${employee}/password`, 'POST', {
+          confirmPassword: 'before123',
+          password: 'after-reset-123',
+        })
+      ).status,
+      200,
+    );
     assert.equal((await request('auth/me', 'GET', null, empCookie)).status, 401);
     assert.equal((await request('auth/me', 'GET', null, legacy)).status, 401);
     const login = await request(
@@ -84,13 +92,13 @@ test('session revocation, transactional corrections and employment-aware reports
     assert.equal((await request('auth/me', 'GET', null, old)).status, 401);
     empCookie = result.cookie;
     assert.equal((await request('auth/me', 'GET', null, empCookie)).status, 200);
-    await request(`users/${employee}/active`, 'POST', { confirmPassword:'before123', active: false });
-    await request(`users/${employee}/active`, 'POST', { confirmPassword:'before123', active: true });
+    await request(`users/${employee}/active`, 'POST', { confirmPassword: 'before123', active: false });
+    await request(`users/${employee}/active`, 'POST', { confirmPassword: 'before123', active: true });
     assert.equal((await request('auth/me', 'GET', null, empCookie)).status, 401);
     empCookie = cookie(employee);
-    await request(`users/${employee}`, 'PUT', { confirmPassword:'before123', role: 'ADMIN' });
+    await request(`users/${employee}`, 'PUT', { confirmPassword: 'before123', role: 'ADMIN' });
     assert.equal((await request('auth/me', 'GET', null, empCookie)).status, 401);
-    await request(`users/${employee}`, 'PUT', { confirmPassword:'before123', role: 'EMPLOYEE' });
+    await request(`users/${employee}`, 'PUT', { confirmPassword: 'before123', role: 'EMPLOYEE' });
     empCookie = cookie(employee);
   });
   const day = '2026-06-16';
@@ -201,8 +209,14 @@ test('session revocation, transactional corrections and employment-aware reports
       (await request('kpi?month=2026-06')).body.rows.some((u) => u.id === former),
       true,
     );
-    assert.equal((await request(`users/${employee}`, 'PUT', { confirmPassword:'before123', exit_date: '2026-06-01' })).status, 400);
-    assert.equal((await request(`users/${employee}`, 'PUT', { confirmPassword:'before123', join_date: '2026-02-30' })).status, 400);
+    assert.equal(
+      (await request(`users/${employee}`, 'PUT', { confirmPassword: 'before123', exit_date: '2026-06-01' })).status,
+      400,
+    );
+    assert.equal(
+      (await request(`users/${employee}`, 'PUT', { confirmPassword: 'before123', join_date: '2026-02-30' })).status,
+      400,
+    );
     const { flagAbsences } = require('../src/autoAbsence');
     db.prepare("UPDATE users SET exit_date='2026-06-19' WHERE id=?").run(employee);
     assert.equal(flagAbsences('2026-06-22'), 0);

@@ -19,13 +19,14 @@ function adminStillAuthorized(req, res) {
   return false;
 }
 const router = express.Router();
-const confirmAdmin=require('../confirmAdmin');
-function confirmIdentityChange(req,res,next){
- const current=getOne.get(Number(req.params.id));
- if(!current) return next();
- const role=String(req.body.role ?? current.role).toUpperCase()==='ADMIN'?'ADMIN':'EMPLOYEE';
- if(role!==current.role || String(req.body.email ?? current.email).toLowerCase()!==current.email) return confirmAdmin(req,res,next);
- return next();
+const confirmAdmin = require('../confirmAdmin');
+function confirmIdentityChange(req, res, next) {
+  const current = getOne.get(Number(req.params.id));
+  if (!current) return next();
+  const role = String(req.body.role ?? current.role).toUpperCase() === 'ADMIN' ? 'ADMIN' : 'EMPLOYEE';
+  if (role !== current.role || String(req.body.email ?? current.email).toLowerCase() !== current.email)
+    return confirmAdmin(req, res, next);
+  return next();
 }
 
 const PUBLIC_COLS = `id, name, email, emp_code, role, department, title, phone, shift_start, attendance_timezone, attendance_cutover, join_date, exit_date, birthday, asana_email, created_ts, active`;
@@ -170,8 +171,9 @@ router.post(
         });
         const owner = String(req.body.role).toUpperCase() === 'ADMIN';
         if (!owner && req.body.billingAccess === true) {
-          db.prepare("INSERT INTO int_user_roles(user_id, level, granted_by, granted_ts) VALUES (?, 'BILLING', ?, ?)")
-            .run(created.lastInsertRowid, req.user.id, Date.now());
+          db.prepare(
+            "INSERT INTO int_user_roles(user_id, level, granted_by, granted_ts) VALUES (?, 'BILLING', ?, ?)",
+          ).run(created.lastInsertRowid, req.user.id, Date.now());
         }
         if (owner || req.body.billingAccess === true) {
           require('../v2/roles').audit(req, 'people.access_changed', 'user:' + created.lastInsertRowid, {
@@ -211,7 +213,7 @@ router.put('/me', requireAuth, (req, res) => {
 });
 
 // ADMIN: update employee profile.
-router.put('/:id', require('../requestValidation').validateParams, requireAdmin,confirmIdentityChange, (req, res) => {
+router.put('/:id', require('../requestValidation').validateParams, requireAdmin, confirmIdentityChange, (req, res) => {
   const se = salaryError(req.body);
   if (se) return res.status(400).json({ error: se });
   const existing = getOne.get(Number(req.params.id));
@@ -287,7 +289,7 @@ router.post(
   '/:id/password',
   require('../requestValidation').validateParams,
   requireAdmin,
- confirmAdmin,
+  confirmAdmin,
   asyncRoute(async (req, res) => {
     const pw = String(req.body.password || '');
     if (pw.length < MIN_PASSWORD_LENGTH)
@@ -300,7 +302,7 @@ router.post(
 );
 
 // ADMIN: deactivate / reactivate.
-router.post('/:id/active', require('../requestValidation').validateParams, requireAdmin,confirmAdmin, (req, res) => {
+router.post('/:id/active', require('../requestValidation').validateParams, requireAdmin, confirmAdmin, (req, res) => {
   const id = Number(req.params.id);
   const target = getOne.get(id);
   if (!target) return res.status(404).json({ error: 'Not found' });

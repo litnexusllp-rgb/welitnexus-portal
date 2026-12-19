@@ -37,9 +37,9 @@
           <button type="submit" class="btn btn-primary btn-block">Sign in</button>
         </form>
         <form class="login-card admin-login" id="adminLoginForm" hidden>
-        <h2 class="login-title" id="adminLoginTitle">Verify your sign-in</h2>
-        <div class="sub" id="adminLoginSub"></div>
-        <div id="adminStep2">
+          <h2 class="login-title" id="adminLoginTitle">Verify your sign-in</h2>
+          <div class="sub" id="adminLoginSub"></div>
+          <div id="adminStep2">
             <div id="adminEnroll" hidden>
               <p class="login-help">
                 Open your authenticator app (Google Authenticator, Microsoft Authenticator, 1Password, Authy), add an
@@ -65,7 +65,7 @@
           </div>
           <div class="err" id="adminLoginErr" role="alert"></div>
           <button type="submit" class="btn btn-navy btn-block" id="adminLoginBtn">Continue</button>
-<button type="button" class="link-btn" id="backToLogin">Back to sign in</button>
+          <button type="button" class="link-btn" id="backToLogin">Back to sign in</button>
         </form>
       </section>
     </div>
@@ -235,7 +235,9 @@
               ⌄
             </button>
             <div class="nav-sub" id="nav-reports-pages" hidden>
-<a class="nav-item" data-view="register" href="#/register"><span class="ico" aria-hidden="true">▦</span>Monthly attendance register</a>
+              <a class="nav-item" data-view="register" href="#/register"
+                ><span class="ico" aria-hidden="true">▦</span>Monthly attendance register</a
+              >
               <a class="nav-item" data-view="kpi" href="#/kpi"
                 ><span class="ico"
                   ><svg
@@ -256,7 +258,7 @@
               >
             </div>
           </div>
-          
+
           <a class="nav-item billing-link" data-view="billing" href="#/billing"
             ><span class="ico"
               ><svg
@@ -272,40 +274,41 @@
             ></span>
             Billing &amp; Invoices</a
           >
-<details class="admin-only management" open>
-<summary>Administration</summary>
-<a class="nav-item" data-view="access" href="#/access"
-            ><span class="ico"
-              ><svg
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="1.8"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-              >
-                <path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z" /></svg
-            ></span>
-            People &amp; Access</a
-          >
-          <a class="nav-item" href="/api/slack-archive/view"><span class="ico" aria-hidden="true">#</span>Slack Archive</a
-          >
-          <a class="nav-item" data-view="integrations" href="#/integrations"
-            ><span class="ico"
-              ><svg
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="1.8"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-              >
-                <path d="M9 7V3M15 7V3M7 7h10v4a5 5 0 0 1-10 0z" />
-                <path d="M12 16v5" /></svg
-            ></span>
-            Integrations</a
-          >
-</details>
+          <details class="admin-only management" open>
+            <summary>Administration</summary>
+            <a class="nav-item" data-view="access" href="#/access"
+              ><span class="ico"
+                ><svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z" /></svg
+              ></span>
+              People &amp; Access</a
+            >
+            <a class="nav-item" href="/api/slack-archive/view"
+              ><span class="ico" aria-hidden="true">#</span>Slack Archive</a
+            >
+            <a class="nav-item" data-view="integrations" href="#/integrations"
+              ><span class="ico"
+                ><svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <path d="M9 7V3M15 7V3M7 7h10v4a5 5 0 0 1-10 0z" />
+                  <path d="M12 16v5" /></svg
+              ></span>
+              Integrations</a
+            >
+          </details>
           <button
             type="button"
             class="nav-item staff-more"

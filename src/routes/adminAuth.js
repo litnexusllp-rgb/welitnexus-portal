@@ -68,27 +68,32 @@ function publicUser(user) {
 }
 
 // Both login URLs share the same MFA challenge and audited session issuance.
-function begin(req,res,user) {
-    if (mfaMode() === 'off') return finish(req, res, user, false);
+function begin(req, res, user) {
+  if (mfaMode() === 'off') return finish(req, res, user, false);
 
-    purgeChallenges.run(Date.now());
-    const challengeId = user.session_version + '.' + c.randomId();
-    newChallenge.run(challengeId, user.id, Date.now() + CHALLENGE_TTL);
-    const totp = getTotp.get(user.id);
-    if (totp && totp.enabled) return res.json({ step: 'verify', challengeId });
+  purgeChallenges.run(Date.now());
+  const challengeId = user.session_version + '.' + c.randomId();
+  newChallenge.run(challengeId, user.id, Date.now() + CHALLENGE_TTL);
+  const totp = getTotp.get(user.id);
+  if (totp && totp.enabled) return res.json({ step: 'verify', challengeId });
 
-    const secret = c.newTotpSecret();
-    saveTotp.run(user.id, c.encrypt(secret), Date.now());
-    res.json({ step: 'enroll', challengeId, secret, otpauth: c.otpauthUri(secret, user.email) });
+  const secret = c.newTotpSecret();
+  saveTotp.run(user.id, c.encrypt(secret), Date.now());
+  res.json({ step: 'enroll', challengeId, secret, otpauth: c.otpauthUri(secret, user.email) });
 }
 
 function finish(req, res, user, mfa, extra = {}) {
   clearFailures.run(user.id, Date.now() - ACCOUNT_LOCK_MS);
-  setAuthCookie(res, issueToken(user,true),true);
+  setAuthCookie(res, issueToken(user, true), true);
   setAdminCookie(res, issueAdminToken(user, mfa));
   req.user = user;
   audit(req, 'admin.sign_in', `user:${user.id}`, { mfa });
-  res.json({ ok: true, user: { ...publicUser(user),leave_balance:require("../leavePolicy").syncBalance(user.id).balance }, access: { adminLevel: adminLevel(user), console: true }, ...extra });
+  res.json({
+    ok: true,
+    user: { ...publicUser(user), leave_balance: require('../leavePolicy').syncBalance(user.id).balance },
+    access: { adminLevel: adminLevel(user), console: true },
+    ...extra,
+  });
 }
 
 router.post(
@@ -107,14 +112,12 @@ router.post(
     if (!adminLevel(user)) {
       req.user = user;
       audit(req, 'admin.sign_in_refused', `user:${user.id}`, { reason: 'not an admin' });
-      return res
-        .status(403)
-        .json({ error: 'Use the main portal sign-in with this account.' });
+      return res.status(403).json({ error: 'Use the main portal sign-in with this account.' });
     }
     const current = getUser.get(user.id);
     if (!current || current.session_version !== user.session_version || !adminLevel(current))
       return res.status(401).json({ error: 'Account changed. Please sign in again.' });
-    return begin(req,res,current);
+    return begin(req, res, current);
   }),
 );
 
@@ -131,7 +134,7 @@ router.post(
     }
     const user = getUser.get(challenge.user_id);
     const totp = user && getTotp.get(user.id);
-    if (!user || !totp || !adminLevel(user) || !challenge.id.startsWith(user.session_version + ".")) {
+    if (!user || !totp || !adminLevel(user) || !challenge.id.startsWith(user.session_version + '.')) {
       dropChallenge.run(challenge.id);
       return res.status(401).json({ error: 'Sign-in expired. Please start again.' });
     }

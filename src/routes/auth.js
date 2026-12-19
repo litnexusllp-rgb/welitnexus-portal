@@ -46,18 +46,17 @@ router.post(
     const currentUser = getUserFull.get(user.id);
     if (!currentUser?.active || currentUser.session_version !== user.session_version)
       return res.status(401).json({ error: 'Account changed. Please sign in again.' });
-    if (require('../v2/roles').adminLevel(currentUser))
-      return require('./adminAuth').begin(req,res,currentUser);
+    if (require('../v2/roles').adminLevel(currentUser)) return require('./adminAuth').begin(req, res, currentUser);
     const token = issueToken(currentUser);
     user.leave_balance = syncBalance(user.id).balance;
     setAuthCookie(res, token);
     delete user.password_hash;
-    res.json({ user,access:{adminLevel:null,console:false} });
+    res.json({ user, access: { adminLevel: null, console: false } });
   }),
 );
 
 router.post('/logout', (req, res) => {
-  if (req.adminConsole) require('../v2/roles').audit(req,'admin.sign_out', 'user:'+req.user.id);
+  if (req.adminConsole) require('../v2/roles').audit(req, 'admin.sign_out', 'user:' + req.user.id);
   clearAuthCookie(res);
   res.json({ ok: true });
 });
@@ -94,9 +93,9 @@ router.post(
     if (!changed.changes) return res.status(409).json({ error: 'Account changed. Please sign in again.' });
     // Keep this browser signed in using the new version; all old cookies fail.
     if (req.adminConsole) {
-      const {setAdminCookie,issueAdminToken} = require('../auth');
-      setAuthCookie(res,issueToken(user,true),true);
-      setAdminCookie(res,issueAdminToken(user,req.adminConsole.mfa));
+      const { setAdminCookie, issueAdminToken } = require('../auth');
+      setAuthCookie(res, issueToken(user, true), true);
+      setAdminCookie(res, issueAdminToken(user, req.adminConsole.mfa));
     } else setAuthCookie(res, issueToken(user));
     res.json({ ok: true });
   }),

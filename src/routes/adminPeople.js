@@ -12,7 +12,7 @@ const { requireOwner, audit, adminLevel } = require('../v2/roles');
 const { eraseUser, blockers, backupBeforeDelete } = require('../v2/erase');
 
 const router = express.Router();
-const confirmAdmin=require('../confirmAdmin');
+const confirmAdmin = require('../confirmAdmin');
 const getUser = db.prepare(
   'SELECT id, name, email, role, active, title, department, emp_code, join_date, exit_date FROM users WHERE id = ?',
 );
@@ -118,7 +118,8 @@ router.get('/:id/delete-preview', requireOwner, (req, res) => {
 // owner, automatic backup first.
 router.delete(
   '/:id',
-  requireOwner, confirmAdmin,
+  requireOwner,
+  confirmAdmin,
   asyncRoute(async (req, res) => {
     const id = idParam(req, res);
     if (!id) return;

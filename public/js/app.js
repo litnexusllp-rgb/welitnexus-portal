@@ -346,77 +346,89 @@
     window.WorkTime.disconnect();
     $('#loginWrap').style.display = 'grid';
     $('#app').classList.remove('show');
-    if (ME?.email) $('#email').value=ME.email;
-    ME=null;
-    ACCESS={adminLevel:null,console:false};
-    document.body.classList.remove('is-admin','has-billing');
-    document.title='Sign in · LIT Nexus Workforce Portal';
+    if (ME?.email) $('#email').value = ME.email;
+    ME = null;
+    ACCESS = { adminLevel: null, console: false };
+    document.body.classList.remove('is-admin', 'has-billing');
+    document.title = 'Sign in · LIT Nexus Workforce Portal';
     resetLogin();
   }
-  let adminChallenge=null;
-  function resetLogin(){
-    adminChallenge=null;
-    $('#loginForm').hidden=false;
-    $('#adminLoginForm').hidden=true;
-    $('#adminSecret').textContent='';
+  let adminChallenge = null;
+  function resetLogin() {
+    adminChallenge = null;
+    $('#loginForm').hidden = false;
+    $('#adminLoginForm').hidden = true;
+    $('#adminSecret').textContent = '';
     $('#adminOtpLink').removeAttribute('href');
-    $('#adminBackup').value='';
-    $('#adminCode').value='';
-    $('#adminBackupWrap').open=false;
-    $('#password').value='';
+    $('#adminBackup').value = '';
+    $('#adminCode').value = '';
+    $('#adminBackupWrap').open = false;
+    $('#password').value = '';
   }
-  $('#backToLogin').addEventListener('click',resetLogin);
-  $('#loginForm').addEventListener('submit', async e=>{
+  $('#backToLogin').addEventListener('click', resetLogin);
+  $('#loginForm').addEventListener('submit', async (e) => {
     e.preventDefault();
-    $('#loginErr').textContent='';
-    const submit=e.currentTarget.querySelector('button[type=submit]');
-    submit.disabled=true;
-    try{
-      const r=await api.post('/auth/login',{email:$('#email').value,password:$('#password').value});
-      $('#password').value='';
-      if(r.user) return finishLogin(r);
-      if(!r.challengeId) throw Error('Please sign in again.');
-        adminChallenge = r.challengeId;
-        $('#loginForm').hidden = true; $('#adminLoginForm').hidden=false;
-        $('#adminLoginErr').textContent='';
-        $('#adminEnroll').hidden = r.step !== 'enroll';
-        $('#adminBackupWrap').hidden = r.step === 'enroll';
-        if (r.step === 'enroll') {
-          $('#adminSecret').textContent = r.secret.replace(/(.{4})/g, '$1 ').trim();
-          $('#adminOtpLink').href = r.otpauth;
-          $('#adminLoginTitle').textContent = 'Set up 2-step verification';
-          $('#adminLoginSub').textContent = 'One-time setup.';
-        } else {
-          $('#adminLoginTitle').textContent = 'Verify it\u2019s you';
-          $('#adminLoginSub').textContent = 'Enter the 6-digit code from your authenticator app.';
-        }
-        $('#adminLoginBtn').textContent = 'Verify and sign in';
-        $('#adminCode').value = '';
-        $('#adminCode').focus();
-
-    }catch(err){$('#loginErr').textContent=err.message;}
-    finally{submit.disabled=false;}
+    $('#loginErr').textContent = '';
+    const submit = e.currentTarget.querySelector('button[type=submit]');
+    submit.disabled = true;
+    try {
+      const r = await api.post('/auth/login', { email: $('#email').value, password: $('#password').value });
+      $('#password').value = '';
+      if (r.user) return finishLogin(r);
+      if (!r.challengeId) throw Error('Please sign in again.');
+      adminChallenge = r.challengeId;
+      $('#loginForm').hidden = true;
+      $('#adminLoginForm').hidden = false;
+      $('#adminLoginErr').textContent = '';
+      $('#adminEnroll').hidden = r.step !== 'enroll';
+      $('#adminBackupWrap').hidden = r.step === 'enroll';
+      if (r.step === 'enroll') {
+        $('#adminSecret').textContent = r.secret.replace(/(.{4})/g, '$1 ').trim();
+        $('#adminOtpLink').href = r.otpauth;
+        $('#adminLoginTitle').textContent = 'Set up 2-step verification';
+        $('#adminLoginSub').textContent = 'One-time setup.';
+      } else {
+        $('#adminLoginTitle').textContent = 'Verify it\u2019s you';
+        $('#adminLoginSub').textContent = 'Enter the 6-digit code from your authenticator app.';
+      }
+      $('#adminLoginBtn').textContent = 'Verify and sign in';
+      $('#adminCode').value = '';
+      $('#adminCode').focus();
+    } catch (err) {
+      $('#loginErr').textContent = err.message;
+    } finally {
+      submit.disabled = false;
+    }
   });
-  $('#adminLoginForm').addEventListener('submit',async e=>{
+  $('#adminLoginForm').addEventListener('submit', async (e) => {
     e.preventDefault();
-    if(!adminChallenge)return;
-    const btn=$('#adminLoginBtn');
-    btn.disabled=true;
-    $('#backToLogin').disabled=true;
-    try{
-      const backup=$('#adminBackup').value.trim();
-      const r=await api.post('/admin/auth/verify',{challengeId:adminChallenge,...(backup?{backupCode:backup}:{code:$('#adminCode').value.trim()})});
+    if (!adminChallenge) return;
+    const btn = $('#adminLoginBtn');
+    btn.disabled = true;
+    $('#backToLogin').disabled = true;
+    try {
+      const backup = $('#adminBackup').value.trim();
+      const r = await api.post('/admin/auth/verify', {
+        challengeId: adminChallenge,
+        ...(backup ? { backupCode: backup } : { code: $('#adminCode').value.trim() }),
+      });
       finishLogin(r);
-    }catch(err){
-      $('#adminLoginErr').textContent=err.message;
-      if(/expired|start again/i.test(err.message)){resetLogin();$('#loginErr').textContent=err.message;}
-    }finally{btn.disabled=false;$('#backToLogin').disabled=false;}
+    } catch (err) {
+      $('#adminLoginErr').textContent = err.message;
+      if (/expired|start again/i.test(err.message)) {
+        resetLogin();
+        $('#loginErr').textContent = err.message;
+      }
+    } finally {
+      btn.disabled = false;
+      $('#backToLogin').disabled = false;
+    }
   });
-  function finishLogin(r){
+  function finishLogin(r) {
     resetLogin();
-    ME=r.user;
-    ACCESS=r.access || {adminLevel:null,console:false};
-    if(!window.location.hash && ACCESS.adminLevel==='BILLING')window.history.replaceState(null,'','/#/billing');
+    ME = r.user;
+    ACCESS = r.access || { adminLevel: null, console: false };
+    if (!window.location.hash && ACCESS.adminLevel === 'BILLING') window.history.replaceState(null, '', '/#/billing');
     showApp();
     if (r.backupCodes) {
       modal(`<h3>Save your backup codes</h3>
@@ -629,10 +641,23 @@
       showStaffMore(false);
     }
     if (!Object.prototype.hasOwnProperty.call(VIEWS, view)) view = 'dashboard';
-    const restricted = ['clients', 'kpi', 'reports', 'register', 'admin', 'bonuses', 'operations', 'taskreview', 'late-requests'];
+    const restricted = [
+      'clients',
+      'kpi',
+      'reports',
+      'register',
+      'admin',
+      'bonuses',
+      'operations',
+      'taskreview',
+      'late-requests',
+    ];
     if (restricted.includes(view) && !isAdmin()) view = 'dashboard';
     // Billing is available to owners and delegated billing users only.
-    if (['billing', 'access', 'integrations'].includes(view) && !(typeof hasPrivilegedSession === 'function' && hasPrivilegedSession()))
+    if (
+      ['billing', 'access', 'integrations'].includes(view) &&
+      !(typeof hasPrivilegedSession === 'function' && hasPrivilegedSession())
+    )
       view = 'dashboard';
     if (['access', 'integrations'].includes(view) && ACCESS.adminLevel !== 'OWNER') view = 'dashboard';
     const employeeAliases = {
@@ -656,8 +681,8 @@
     });
     const selected = document.querySelector('.nav-item.active');
     navGroups.forEach((button) => showNavGroup(button, isAdmin() && button.parentElement.contains(selected)));
-    const group=selected?.closest?.('details.management');
-    if(group) group.open=true;
+    const group = selected?.closest?.('details.management');
+    if (group) group.open = true;
     document.title = (selected ? selected.textContent.trim() + ' · ' : '') + 'WeLitNexus Portal';
     const topTitle = $('#topTitle');
     if (topTitle) topTitle.textContent = selected ? selected.textContent.trim() : 'Home';
@@ -4335,9 +4360,12 @@
   });
   const startOfMonthISO = () => todayISO().slice(0, 8) + '01';
 
-  VIEWS.register=()=>{
-    if(!isAdmin())return navigate('dashboard');
-    setMain('Monthly attendance register','Review team attendance and mark working weekends for the whole company.',`       <div class="section">
+  VIEWS.register = () => {
+    if (!isAdmin()) return navigate('dashboard');
+    setMain(
+      'Monthly attendance register',
+      'Review team attendance and mark working weekends for the whole company.',
+      `       <div class="section">
          <div class="toolbar"><label for="regMonth">Attendance month</label>
            <div class="row-actions"><input type="month" id="regMonth" value="${thisMonthISO()}" style="padding:8px 10px;border:1px solid var(--line);border-radius:8px;">
              <button class="btn btn-ghost btn-sm" id="regCsvBtn">Export CSV</button></div></div>
@@ -4349,7 +4377,8 @@
          </div>
          <p class="page-sub" style="margin:0 0 12px;">P = present · L = leave · ½ = half-day leave · H = holiday · ½H/P, A, L or W = half-day holiday + remaining half · W = weekend · A = absent · — = outside employment · ? = employment dates need review · ! = invalid punches · · = upcoming</p>
          <div id="regGrid" style="overflow-x:auto;"></div>
-       </div>`);
+       </div>`,
+    );
     $('#regMonth').addEventListener('change', loadRegister);
     $('#regCsvBtn').addEventListener('click', exportRegisterCsv);
     $('#wdAdd').addEventListener('click', addWorkingDay);
@@ -4357,10 +4386,14 @@
   };
   VIEWS.reports = async () => {
     if (!isAdmin()) return navigate('dashboard');
-    setMain('Reports','Attendance and working weekends.', '<a class="btn btn-primary" href="#/register">Monthly attendance register</a>');
+    setMain(
+      'Reports',
+      'Attendance and working weekends.',
+      '<a class="btn btn-primary" href="#/register">Monthly attendance register</a>',
+    );
     await loadLookups();
     const reportPeople = (await api.get('/users/manage')).users;
-    if(viewFromAddress()!=='reports')return;
+    if (viewFromAddress() !== 'reports') return;
     setMain(
       'Reports',
       'Review a single employee or open the team register to set working weekends.',
@@ -4378,20 +4411,21 @@
          <div id="repTotals" style="margin:14px 0;"></div>
          <div id="repTable"></div>
        </div>
-`);
-    $('#repRun').addEventListener('click',loadEmpReport);
-    $('#empCsvBtn').addEventListener('click',exportEmpCsv);
+`,
+    );
+    $('#repRun').addEventListener('click', loadEmpReport);
+    $('#empCsvBtn').addEventListener('click', exportEmpCsv);
     loadEmpReport();
   };
   let EMP_REPORT = null;
   async function loadEmpReport() {
-    if(!$('#repUser'))return;
+    if (!$('#repUser')) return;
     try {
       const uid = $('#repUser').value,
         start = $('#repStart').value,
         end = $('#repEnd').value;
       const data = await api.get(`/reports/attendance?user_id=${uid}&start=${start}&end=${end}`);
-      if(!$('#repUser') || $('#repUser').value!==String(uid))return;
+      if (!$('#repUser') || $('#repUser').value !== String(uid)) return;
       EMP_REPORT = data;
       const t = data.totals;
       $('#repTotals').innerHTML =
@@ -4713,11 +4747,11 @@
 
   let REGISTER = null;
   async function loadRegister() {
-    if(!$('#regMonth'))return;
+    if (!$('#regMonth')) return;
     try {
       const month = $('#regMonth').value || thisMonthISO();
       const data = await api.get(`/reports/register?month=${month}`);
-      if(!$('#regMonth') || ($('#regMonth').value || thisMonthISO())!==month)return;
+      if (!$('#regMonth') || ($('#regMonth').value || thisMonthISO()) !== month) return;
       REGISTER = data;
       const workingSet = {};
       (data.workingDays || []).forEach((w) => {
@@ -4788,7 +4822,7 @@
     if (!date) return toast('Pick a date', true);
     try {
       await api.post('/workingdays', { date });
-      if($('#regMonth'))$('#regMonth').value=date.slice(0,7);
+      if ($('#regMonth')) $('#regMonth').value = date.slice(0, 7);
       toast('Marked as working day ✓');
       loadRegister();
       loadEmpReport();
