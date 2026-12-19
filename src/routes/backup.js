@@ -34,7 +34,7 @@ function allow(req, res, next) {
   // password-only admin session is not enough to download the database.
   if (tokenOk || hasAdminAccess(req)) return next();
   if (req.user && req.user.role === 'ADMIN')
-    return res.status(403).json({ error: 'Sign in to the admin console to continue', code: 'ADMIN_CONSOLE' });
+    return res.status(403).json({ error: 'Session expired. Please sign in again.', code: 'ADMIN_CONSOLE' });
   return res.status(403).json({ error: 'Admins only (or a valid backup token)' });
 }
 

@@ -26,18 +26,18 @@ function verifyPassword(plain, hash) {
   return bcrypt.compareSync(plain, hash);
 }
 
-function issueToken(user) {
+function issueToken(user, privileged=false) {
   const current = db.prepare('SELECT session_version FROM users WHERE id = ?').get(user.id);
   if (!current) throw new Error('Cannot issue a session for a missing user');
-  return jwt.sign({ uid: user.id, role: user.role, sv: current.session_version }, JWT_SECRET, { expiresIn: TOKEN_TTL });
+  return jwt.sign({ uid: user.id, role: user.role, sv: current.session_version }, JWT_SECRET, { expiresIn: privileged ? ADMIN_TTL_SECONDS : TOKEN_TTL });
 }
 
-function setAuthCookie(res, token) {
+function setAuthCookie(res, token, privileged=false) {
   res.cookie(COOKIE, token, {
     httpOnly: true,
     sameSite: 'lax',
     secure: process.env.NODE_ENV === 'production',
-    maxAge: 7 * 24 * 60 * 60 * 1000,
+    maxAge: privileged ? ADMIN_TTL_SECONDS * 1000 : 7 * 24 * 60 * 60 * 1000,
   });
 }
 
@@ -46,9 +46,7 @@ function clearAuthCookie(res) {
   res.clearCookie(ADMIN_COOKIE);
 }
 
-// ---------- Admin console (second login) ----------
-// A separate, short-lived cookie issued after signing in at /admin (password,
-// plus a 6-digit code when ADMIN_2FA=required). It is checked IN ADDITION to the normal session cookie.
+// A short-lived privilege cookie is issued alongside the portal session at sign-in.
 const ADMIN_COOKIE = 'wln_admin';
 const ADMIN_TTL_SECONDS = 8 * 60 * 60;
 
@@ -80,7 +78,7 @@ function clearAdminCookie(res) {
 // ADMIN_2FA=required (or on). Off by default: the admin password is enough.
 const twoStepRequired = () => ['required', 'on'].includes(String(process.env.ADMIN_2FA || 'off').toLowerCase());
 
-const consoleRequired = () => String(process.env.ADMIN_CONSOLE_REQUIRED || 'off').toLowerCase() === 'on';
+const consoleRequired = () => twoStepRequired() || String(process.env.ADMIN_CONSOLE_REQUIRED || 'off').toLowerCase() === 'on';
 
 const getUserById = db.prepare('SELECT * FROM users WHERE id = ? AND active = 1');
 
@@ -95,7 +93,7 @@ function loadUser(req, _res, next) {
       // Existing pre-migration cookies are version zero, valid only until the
       // first password, identity, role or activation change.
       const version = payload.sv === undefined ? 0 : payload.sv;
-      if (user && Number.isInteger(version) && version === user.session_version) {
+      if (!payload.kind && user && Number.isInteger(version) && version === user.session_version) {
         delete user.password_hash;
         req.user = user;
       }
@@ -108,7 +106,7 @@ function loadUser(req, _res, next) {
   if (consoleToken) {
     try {
       const payload = jwt.verify(consoleToken, JWT_SECRET);
-      if (payload.kind === 'admin-console' && payload.uid === req.user.id && payload.sv === req.user.session_version) {
+      if (payload.kind === 'admin-console' && (!twoStepRequired() || payload.mfa === true) && payload.uid === req.user.id && payload.sv === req.user.session_version) {
         req.adminConsole = { mfa: Boolean(payload.mfa), exp: payload.exp };
       }
     } catch (_e) {
@@ -135,7 +133,7 @@ function requireAdmin(req, res, next) {
   if (!req.user) return res.status(401).json({ error: 'Not authenticated' });
   if (req.user.role !== 'ADMIN') return res.status(403).json({ error: 'Admins only' });
   if (!hasAdminAccess(req))
-    return res.status(403).json({ error: 'Sign in to the admin console to continue', code: 'ADMIN_CONSOLE' });
+    return res.status(403).json({ error: 'Session expired. Please sign in again.', code: 'ADMIN_CONSOLE' });
   next();
 }
 

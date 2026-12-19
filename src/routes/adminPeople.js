@@ -12,6 +12,7 @@ const { requireOwner, audit, adminLevel } = require('../v2/roles');
 const { eraseUser, blockers, backupBeforeDelete } = require('../v2/erase');
 
 const router = express.Router();
+const confirmAdmin=require('../confirmAdmin');
 const getUser = db.prepare(
   'SELECT id, name, email, role, active, title, department, emp_code, join_date, exit_date FROM users WHERE id = ?',
 );
@@ -42,7 +43,7 @@ router.get('/', requireOwner, (_req, res) => {
 });
 
 // Set portal access: OWNER (full admin), BILLING (billing admin) or EMPLOYEE.
-router.put('/:id/access', requireOwner, (req, res) => {
+router.put('/:id/access', requireOwner, confirmAdmin, (req, res) => {
   const id = idParam(req, res);
   if (!id) return;
   const level = String(req.body.level || '').toUpperCase();
@@ -57,7 +58,7 @@ router.put('/:id/access', requireOwner, (req, res) => {
   const before = adminLevel(target) || 'EMPLOYEE';
   db.transaction(() => {
     const role = level === 'OWNER' ? 'ADMIN' : 'EMPLOYEE';
-    if (role !== target.role)
+    if (level !== before)
       db.prepare('UPDATE users SET role=?, session_version=session_version+1 WHERE id=?').run(role, id);
     db.prepare('DELETE FROM int_user_roles WHERE user_id=?').run(id);
     if (level === 'BILLING')
@@ -72,7 +73,7 @@ router.put('/:id/access', requireOwner, (req, res) => {
   res.json({ ok: true, access: level });
 });
 
-router.post('/:id/deactivate', requireOwner, (req, res) => {
+router.post('/:id/deactivate', requireOwner, confirmAdmin, (req, res) => {
   const id = idParam(req, res);
   if (!id) return;
   const target = getUser.get(id);
@@ -85,7 +86,7 @@ router.post('/:id/deactivate', requireOwner, (req, res) => {
   res.json({ ok: true, user: getUser.get(id) });
 });
 
-router.post('/:id/restore', requireOwner, (req, res) => {
+router.post('/:id/restore', requireOwner, confirmAdmin, (req, res) => {
   const id = idParam(req, res);
   if (!id) return;
   if (!getUser.get(id)) return res.status(404).json({ error: 'Not found' });
@@ -117,7 +118,7 @@ router.get('/:id/delete-preview', requireOwner, (req, res) => {
 // owner, automatic backup first.
 router.delete(
   '/:id',
-  requireOwner,
+  requireOwner, confirmAdmin,
   asyncRoute(async (req, res) => {
     const id = idParam(req, res);
     if (!id) return;
