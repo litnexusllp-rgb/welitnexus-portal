@@ -14,6 +14,19 @@ if (process.env.NODE_ENV === 'production' && !process.env.JWT_SECRET) {
   throw new Error('JWT_SECRET must be set in production. Refusing to start with a default secret.');
 }
 const JWT_SECRET = process.env.JWT_SECRET || 'dev-only-insecure-secret-change-me';
+const signingAlgorithm = 'HS256';
+function verifiedSession(token, maxAge) {
+  const claims = jwt.verify(token, JWT_SECRET, { algorithms: [signingAlgorithm], maxAge });
+  if (
+    !Number.isSafeInteger(claims.uid) ||
+    claims.uid <= 0 ||
+    !Number.isInteger(claims.exp) ||
+    !Number.isInteger(claims.sv) ||
+    claims.iat > Math.floor(Date.now() / 1000) + 30
+  )
+    throw Error('Invalid session');
+  return claims;
+}
 const COOKIE = 'wln_session';
 const TOKEN_TTL = '7d';
 
@@ -30,6 +43,7 @@ function issueToken(user, privileged = false) {
   const current = db.prepare('SELECT session_version FROM users WHERE id = ?').get(user.id);
   if (!current) throw new Error('Cannot issue a session for a missing user');
   return jwt.sign({ uid: user.id, role: user.role, sv: current.session_version }, JWT_SECRET, {
+    algorithm: signingAlgorithm,
     expiresIn: privileged ? ADMIN_TTL_SECONDS : TOKEN_TTL,
   });
 }
@@ -56,6 +70,7 @@ function issueAdminToken(user, mfa) {
   const current = db.prepare('SELECT session_version FROM users WHERE id = ?').get(user.id);
   if (!current) throw new Error('Cannot issue a session for a missing user');
   return jwt.sign({ uid: user.id, sv: current.session_version, kind: 'admin-console', mfa: Boolean(mfa) }, JWT_SECRET, {
+    algorithm: signingAlgorithm,
     expiresIn: ADMIN_TTL_SECONDS,
   });
 }
@@ -91,12 +106,9 @@ function loadUser(req, _res, next) {
   const token = req.cookies && req.cookies[COOKIE];
   if (token) {
     try {
-      const payload = jwt.verify(token, JWT_SECRET);
+      const payload = verifiedSession(token, TOKEN_TTL);
       const user = getUserById.get(payload.uid);
-      // Existing pre-migration cookies are version zero, valid only until the
-      // first password, identity, role or activation change.
-      const version = payload.sv === undefined ? 0 : payload.sv;
-      if (!payload.kind && user && Number.isInteger(version) && version === user.session_version) {
+      if (!payload.kind && user && payload.sv === user.session_version) {
         delete user.password_hash;
         req.user = user;
       }
@@ -108,7 +120,7 @@ function loadUser(req, _res, next) {
   const consoleToken = req.user && req.cookies && req.cookies[ADMIN_COOKIE];
   if (consoleToken) {
     try {
-      const payload = jwt.verify(consoleToken, JWT_SECRET);
+      const payload = verifiedSession(consoleToken, ADMIN_TTL_SECONDS);
       if (
         payload.kind === 'admin-console' &&
         (!twoStepRequired() || payload.mfa === true) &&

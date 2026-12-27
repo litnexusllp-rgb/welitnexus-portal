@@ -58,7 +58,7 @@ test('session revocation, transactional corrections and employment-aware reports
   await t.test('admin reset rejects old and legacy cookies; fresh login works', async () => {
     const legacy =
       auth.COOKIE + '=' + require('jsonwebtoken').sign({ uid: employee, role: 'EMPLOYEE' }, process.env.JWT_SECRET);
-    assert.equal((await request('auth/me', 'GET', null, legacy)).status, 200);
+    assert.equal((await request('auth/me', 'GET', null, legacy)).status, 401);
     assert.equal(
       (
         await request(`users/${employee}/password`, 'POST', {

@@ -4,7 +4,7 @@
   "description": "WeLitNexus employee portal — clock in/out, leaves, holidays, directory, tasks.",
   "main": "src/server.js",
   "scripts": {
-    "start": "node src/server.js",
+    "start": "node src/launch.js",
     "seed": "node src/seed.js",
     "dev": "node --watch src/server.js",
     "test": "node --test",
@@ -13,12 +13,13 @@
     "format:check": "prettier --check ."
   },
   "engines": {
-    "node": "20.x"
+    "node": "24.x"
   },
   "license": "MIT",
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.1197.0",
     "bcryptjs": "^2.4.3",
-    "better-sqlite3": "^11.8.1",
+    "better-sqlite3": "13.2.0",
     "cookie-parser": "^1.4.7",
     "dotenv": "^16.4.7",
     "express": "^4.21.2",
@@ -29,7 +30,8 @@
     "luxon": "^3.5.0",
     "nodemailer": "^10.2.1",
     "pdfkit": "0.20.2",
-    "proxy-addr": "^2.0.7"
+    "proxy-addr": "^2.0.7",
+    "tar": "^8.2.2"
   },
   "devDependencies": {
     "@eslint/js": "^9.17.0",

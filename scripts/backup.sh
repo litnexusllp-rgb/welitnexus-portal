@@ -17,7 +17,8 @@ set -euo pipefail
 
 # ---- edit these two ----
 PORTAL_URL="https://welitnexus-portal-production.up.railway.app"   # your Railway URL
-BACKUP_TOKEN="paste-your-BACKUP_TOKEN-here"
+: "${BACKUP_TOKEN:?Set BACKUP_TOKEN in the local environment}"
+umask 077
 # ------------------------
 
 DEST_DIR="${BACKUP_DIR:-$HOME/litnexus-backups}"
@@ -28,7 +29,7 @@ STAMP="$(date +%Y-%m-%d-%H%M)"
 OUT="$DEST_DIR/litnexus-portal-$STAMP.db"
 
 echo "Backing up to $OUT ..."
-curl -fsS "$PORTAL_URL/api/backup?token=$BACKUP_TOKEN" -o "$OUT"
+printf 'Authorization: Bearer %s\n' "$BACKUP_TOKEN" | curl -fsS --header @- "$PORTAL_URL/api/backup" -o "$OUT"
 
 # Sanity check: a SQLite file starts with "SQLite format 3"
 if head -c 16 "$OUT" | grep -q "SQLite format 3"; then

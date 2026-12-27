@@ -72,6 +72,7 @@ if (!isMainThread) {
       ['autoAbsence', 'startAbsenceScheduler'],
       ['lateExplanationRequests', 'startLateRequestScheduler'],
       ['backupMailer', 'startBackupScheduler'],
+      ['snapshots', 'schedule'],
       ['birthdays', 'startBirthdayScheduler'],
       ['v2/scheduler', 'startV2Scheduler'],
     ]) {

@@ -35,11 +35,22 @@ app.use(
   }),
 );
 
+// Applies to authentication, admin settings, errors and future API routes too.
+app.use('/api', (_req, res, next) => {
+  res.set('Cache-Control', 'private, no-store');
+  res.vary('Cookie');
+  next();
+});
 app.use(cookieParser());
 app.use(loadUser);
 // Raw-body endpoints (the signed Asana webhook) come before
 // the JSON parser so signatures can be verified on the exact bytes received.
 app.use('/api', require('./routes/hooks'));
+app.use('/api', (req, res, next) => {
+  if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) && req.get('Sec-Fetch-Site') === 'cross-site')
+    return res.status(403).json({ error: 'Use the portal to submit changes.' });
+  next();
+});
 app.use(express.json({ limit: '100kb' }));
 
 // Generous throttle on mutating API calls (reads are unrestricted). Blunts

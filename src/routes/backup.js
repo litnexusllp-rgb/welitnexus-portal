@@ -1,7 +1,7 @@
 'use strict';
 
 // Download a full, consistent snapshot of the database (one SQLite file).
-// Access: an admin session, OR ?token=<BACKUP_TOKEN> for unattended/cron backups.
+// Access: an admin session, OR Authorization: Bearer <BACKUP_TOKEN> for unattended/cron backups.
 
 const express = require('express');
 const asyncRoute = require('../asyncRoute');
@@ -28,7 +28,7 @@ router.post(
 
 function allow(req, res, next) {
   const expected = process.env.BACKUP_TOKEN;
-  const presented = req.get('authorization')?.replace(/^Bearer /i, '') || req.query.token;
+  const presented = /^Bearer (\S+)$/i.exec(req.get('authorization') || '')?.[1];
   const tokenOk = Boolean(expected) && safeEqual(expected, presented);
   // Same rule as every other admin route: with ADMIN_CONSOLE_REQUIRED=on a
   // password-only admin session is not enough to download the database.

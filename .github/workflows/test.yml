@@ -1,5 +1,7 @@
 name: Portal tests
 on:
+  schedule:
+    - cron: '20 3 * * 1'
   pull_request:
   push:
     branches: [main]
@@ -12,9 +14,11 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version-file: '.nvmrc'
           cache: npm
-      - run: npm ci
+      - run: npm ci --ignore-scripts
+      - if: github.event_name == 'schedule'
+        run: npm audit --audit-level=low
       - run: npm run lint
       - run: npm run format:check
       - run: npm test

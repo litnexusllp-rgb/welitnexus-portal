@@ -24,7 +24,12 @@ function confirmIdentityChange(req, res, next) {
   const current = getOne.get(Number(req.params.id));
   if (!current) return next();
   const role = String(req.body.role ?? current.role).toUpperCase() === 'ADMIN' ? 'ADMIN' : 'EMPLOYEE';
-  if (role !== current.role || String(req.body.email ?? current.email).toLowerCase() !== current.email)
+  if (
+    role !== current.role ||
+    String(req.body.email ?? current.email)
+      .trim()
+      .toLowerCase() !== current.email
+  )
     return confirmAdmin(req, res, next);
   return next();
 }
@@ -91,7 +96,14 @@ function salaryError(body) {
   }
 }
 
-function configError(body) {
+function configError(body, existingEmail) {
+  // Keep current international identities usable. New logins use unambiguous ASCII.
+  if (
+    typeof body.email === 'string' &&
+    body.email.trim().toLowerCase() !== existingEmail &&
+    (!/^[!-~]+$/.test(body.email.trim()) || body.email.length > 254)
+  )
+    return 'Use an ASCII work email address for a new login';
   if (body.name !== undefined && (typeof body.name !== 'string' || !body.name.trim())) return 'Name cannot be empty';
   if (
     body.email !== undefined &&
@@ -218,7 +230,7 @@ router.put('/:id', require('../requestValidation').validateParams, requireAdmin,
   if (se) return res.status(400).json({ error: se });
   const existing = getOne.get(Number(req.params.id));
   if (!existing) return res.status(404).json({ error: 'Not found' });
-  const ce = configError(req.body);
+  const ce = configError(req.body, existing.email);
   if (ce) return res.status(400).json({ error: ce });
   const nextZone = req.body.attendance_timezone ?? existing.attendance_timezone;
   const nextCutover =
@@ -234,7 +246,9 @@ router.put('/:id', require('../requestValidation').validateParams, requireAdmin,
     req.body.exit_date ?? existing.exit_date,
   );
   if (datesError) return res.status(400).json({ error: datesError });
-  const newEmail = String(req.body.email ?? existing.email).toLowerCase();
+  const newEmail = String(req.body.email ?? existing.email)
+    .trim()
+    .toLowerCase();
   const emailOwner = findByEmail.get(newEmail);
   if (emailOwner && emailOwner.id !== existing.id) {
     return res.status(409).json({ error: 'Email already in use by another employee' });
@@ -261,7 +275,9 @@ router.put('/:id', require('../requestValidation').validateParams, requireAdmin,
     updateUser.run({
       id: existing.id,
       name: String(req.body.name ?? existing.name),
-      email: String(req.body.email ?? existing.email).toLowerCase(),
+      email: String(req.body.email ?? existing.email)
+        .trim()
+        .toLowerCase(),
       emp_code: empCode,
       role: String(req.body.role ?? existing.role).toUpperCase() === 'ADMIN' ? 'ADMIN' : 'EMPLOYEE',
       department: String(req.body.department ?? existing.department),
