@@ -1,0 +1,60 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const os = require('node:os');
+const Database = require('better-sqlite3');
+const { migrate, archiveFor } = require('../src/keyMigration');
+const { vault, storage } = require('../src/slackArchive');
+const c = require('../src/v2/crypto');
+const random = () => require('node:crypto').randomBytes(32).toString('hex');
+test('Dedicated keys preserve prior records, retry safely and do not depend on the JWT after migration', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ems-migration-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const db = new Database(':memory:');
+  t.after(() => db.close());
+  db.pragma('foreign_keys = OFF');
+  require('../src/v2/schema').ensure(db);
+  process.env.JWT_SECRET = random();
+  for (const name of ['SLACK_ARCHIVE_KEY', 'INTEGRATIONS_KEY', 'EMS_INTEGRATIONS_KEY', 'EMS_ARCHIVE_KEY'])
+    delete process.env[name];
+  const prior = c.encrypt('fixture');
+  db.prepare("INSERT INTO int_settings (key,value,updated_ts) VALUES('asana_webhook_secret',?,0)").run(prior);
+  db.prepare("INSERT INTO int_oauth_tokens(user_id,provider,data_enc,updated_ts) VALUES (1,'GOOGLE',?,0)").run(prior);
+  const old = vault(process.env.JWT_SECRET, 1);
+  fs.mkdirSync(path.join(root, '1'));
+  const file = path.join(root, '1', 'archive.db');
+  const archive = new Database(file);
+  storage(archive, old);
+  archive.prepare("INSERT INTO rooms VALUES('channel',?)").run(old.seal('channel', 'title'));
+  archive.prepare("INSERT INTO msgs VALUES('channel','1','1',?)").run(old.seal('channel:1', ['fixture', 'hello']));
+  archive.close();
+  const conn = path.join(root, '1.bin');
+  fs.writeFileSync(conn, 'invalid');
+  process.env.EMS_INTEGRATIONS_KEY = random();
+  process.env.EMS_ARCHIVE_KEY = random();
+  process.env.EMS_SNAPSHOT_KEY = random();
+  assert.throws(() => migrate(db, root));
+  assert.equal(db.prepare('SELECT data_enc FROM int_oauth_tokens').get().data_enc, prior);
+  fs.writeFileSync(conn, old.seal('connection', { ok: true }));
+  migrate(db, root);
+  const encrypted = db.prepare('SELECT data_enc FROM int_oauth_tokens').get().data_enc;
+  assert.match(encrypted, /^v2\./);
+  assert.equal(c.decrypt(prior), 'fixture');
+  process.env.JWT_SECRET = random();
+  migrate(db, root);
+  assert.equal(c.decrypt(encrypted), 'fixture');
+  assert.equal(
+    c.decrypt(db.prepare("SELECT value FROM int_settings WHERE key='asana_webhook_secret'").get().value),
+    'fixture',
+  );
+  const box = archiveFor(1);
+  assert.deepEqual(box.open('connection', fs.readFileSync(conn)), { ok: true });
+  const restored = new Database(file);
+  assert.deepEqual(box.open('channel:1', restored.prepare('SELECT data FROM msgs').get().data), ['fixture', 'hello']);
+  assert.equal(box.open('channel', restored.prepare('SELECT data FROM rooms').get().data), 'title');
+  restored.close();
+  process.env.EMS_ARCHIVE_KEY = random();
+  assert.throws(() => migrate(db, root), /configuration/);
+});

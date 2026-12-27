@@ -990,7 +990,9 @@
       <section class="card"><h2 class="card-title">Security</h2><ul class="checklist">
         ${s.twoStep ? row(true, 'Two-step verification for admins', 'ADMIN_2FA=required') : ''}
         ${row(true, 'One portal sign-in with role-based access', 'Enabled')}
-        ${row(s.encryptionKey, 'Encryption key for stored sign-ins', 'INTEGRATIONS_KEY (32+ random characters)')}
+        ${row(s.encryptionKey, 'Encryption key for stored sign-ins', 'Dedicated integration key')}
+        ${row(s.archiveKey, 'Separate Slack archive encryption key', '')}
+        ${row(s.snapshots?.current, 'Encrypted database backups', s.snapshots?.latest ? 'Last verified ' + esc(new Date(s.snapshots.latest).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })) + ' IST' : 'No verified snapshot recorded yet')}
         ${row(Boolean(s.publicBaseUrl), 'Public address', `PUBLIC_BASE_URL ${s.publicBaseUrl ? '= ' + esc(s.publicBaseUrl) : ''}`)}</ul></section>
       <section class="card"><h2 class="card-title">Slack</h2><ul class="checklist">
         ${row(s.slack.bot, 'Bot token', 'SLACK_BOT_TOKEN (attendance alerts and end-of-day reports)')}</ul></section>

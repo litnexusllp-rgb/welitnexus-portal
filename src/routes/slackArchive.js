@@ -4,15 +4,20 @@ const path = require('node:path');
 const Database = require('better-sqlite3');
 const { db, DB_PATH } = require('../db');
 const { requireOwner, audit } = require('../v2/roles');
-const { vault, slack, identity, visible, storage } = require('../slackArchive');
+const { archiveFor } = require('../keyMigration');
+const { slack, identity, visible, storage } = require('../slackArchive');
 const router = require('express').Router();
 const root = path.join(path.dirname(DB_PATH), 'slack-archive');
 const running = new Set();
-const key = () => process.env.SLACK_ARCHIVE_KEY || process.env.INTEGRATIONS_KEY || process.env.JWT_SECRET;
+const key = () =>
+  process.env.EMS_ARCHIVE_KEY ||
+  process.env.SLACK_ARCHIVE_KEY ||
+  process.env.INTEGRATIONS_KEY ||
+  process.env.JWT_SECRET;
 const owner = (id) => db.prepare("SELECT id,email FROM users WHERE id=? AND active=1 AND role='ADMIN'").get(id);
 const config = (id) => path.join(root, id + '.bin');
 function accountFor(id) {
-  const box = vault(key(), id);
+  const box = archiveFor(id);
   const { token, account } = box.open('connection', fs.readFileSync(config(id)));
   const dir = path.join(root, String(id));
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -96,7 +101,7 @@ router.post('/connect', async (req, res) => {
   if (typeof token !== 'string' || !/^xoxp-[\w-]+$/.test(token) || req.body.approved !== true)
     return res.status(400).json({ error: 'Enter the approved Slack user token.' });
   try {
-    const box = vault(key(), id);
+    const box = archiveFor(id);
     const call = slack(token);
     const account = await identity(call, email);
     if (process.env.SLACK_ARCHIVE_TEAM && account.split('/')[0] !== process.env.SLACK_ARCHIVE_TEAM) throw Error();

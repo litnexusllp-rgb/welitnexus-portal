@@ -13,7 +13,9 @@ router.get('/integrations', requireOwner, (_req, res) => {
   const base = String(process.env.PUBLIC_BASE_URL || '').replace(/\/+$/, '');
   res.json({
     publicBaseUrl: base || null,
-    encryptionKey: set('INTEGRATIONS_KEY'),
+    encryptionKey: set('EMS_INTEGRATIONS_KEY') || set('INTEGRATIONS_KEY'),
+    archiveKey: set('EMS_ARCHIVE_KEY') || set('SLACK_ARCHIVE_KEY'),
+    snapshots: require('../snapshots').status(require('../db').db),
     adminConsoleRequired: require('../auth').consoleRequired(),
     twoStep: require('../auth').twoStepRequired(),
     slack: { bot: set('SLACK_BOT_TOKEN') },

@@ -2,11 +2,15 @@
 require('dotenv').config();
 const path = require('node:path');
 async function launch() {
-  if (process.env.EMS_SNAPSHOT_KEY) {
-    const file = path.resolve(process.env.DB_PATH || path.join(__dirname, '..', 'data', 'portal.db'));
-    // Run the SQLite online backup before loading the portal or any scheduled jobs.
-    await require('./snapshots').run(file, true);
-    console.log('Verified encrypted pre-migration snapshot');
+  console.log('EMS runtime', process.version);
+  const { db, DB_PATH } = require('./db');
+  const migrated = db.prepare("SELECT 1 FROM int_settings WHERE key='key_migration_2'").get();
+  if (migrated || process.env.EMS_INTEGRATIONS_KEY || process.env.EMS_ARCHIVE_KEY) {
+    if (!migrated) {
+      await require('./snapshots').run(DB_PATH, true);
+    }
+    require('./keyMigration').migrate(db, path.join(path.dirname(DB_PATH), 'slack-archive'));
+    console.log('EMS key configuration verified');
   }
   await require('./server').start();
 }

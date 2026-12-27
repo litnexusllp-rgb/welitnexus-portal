@@ -15,19 +15,25 @@ function keyMaterial() {
   // JWT_SECRET never makes stored tokens unreadable.
   return 'wln-v2:' + (process.env.JWT_SECRET || 'dev-only-insecure-secret-change-me');
 }
-const key = () => crypto.createHash('sha256').update(keyMaterial()).digest();
+function key(version) {
+  if (version === 'v1') return crypto.createHash('sha256').update(keyMaterial()).digest();
+  if (version !== 'v2' || !/^[0-9a-f]{64}$/.test(process.env.EMS_INTEGRATIONS_KEY || ''))
+    throw Error('Missing integration key');
+  return Buffer.from(process.env.EMS_INTEGRATIONS_KEY, 'hex');
+}
 
 function encrypt(plain) {
+  const version = process.env.EMS_INTEGRATIONS_KEY ? 'v2' : 'v1';
   const iv = crypto.randomBytes(12);
-  const cipher = crypto.createCipheriv('aes-256-gcm', key(), iv);
+  const cipher = crypto.createCipheriv('aes-256-gcm', key(version), iv);
   const data = Buffer.concat([cipher.update(String(plain), 'utf8'), cipher.final()]);
-  return ['v1', iv.toString('base64'), cipher.getAuthTag().toString('base64'), data.toString('base64')].join('.');
+  return [version, iv.toString('base64'), cipher.getAuthTag().toString('base64'), data.toString('base64')].join('.');
 }
 
 function decrypt(blob) {
   const [v, iv, tag, data] = String(blob || '').split('.');
-  if (v !== 'v1' || !iv || !tag || !data) throw new Error('Unreadable encrypted value');
-  const decipher = crypto.createDecipheriv('aes-256-gcm', key(), Buffer.from(iv, 'base64'));
+  if (!iv || !tag || !data) throw new Error('Unreadable encrypted value');
+  const decipher = crypto.createDecipheriv('aes-256-gcm', key(v), Buffer.from(iv, 'base64'));
   decipher.setAuthTag(Buffer.from(tag, 'base64'));
   return Buffer.concat([decipher.update(Buffer.from(data, 'base64')), decipher.final()]).toString('utf8');
 }

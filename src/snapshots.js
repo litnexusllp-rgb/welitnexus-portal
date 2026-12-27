@@ -218,6 +218,17 @@ async function run(source, initial = false) {
     store.close();
   }
 }
+function status(db) {
+  const r = db.prepare("SELECT value,updated_ts FROM int_settings WHERE key='ems_snapshot_verified'").get();
+  return {
+    latest: r?.updated_ts || null,
+    current: Boolean(
+      r &&
+        Date.now() - r.updated_ts < 26 * 3600000 &&
+        [dateKey(Date.now()), dateKey(Date.now() - day)].includes(r.value),
+    ),
+  };
+}
 function schedule() {
   if (!process.env.EMS_SNAPSHOT_KEY) return;
   let running, done;
@@ -226,6 +237,9 @@ function schedule() {
     if (running || today === done) return;
     running = run(require('./db').DB_PATH)
       .then(() => {
+        require('./db')
+          .db.prepare("INSERT OR REPLACE INTO int_settings(key,value,updated_ts) VALUES('ems_snapshot_verified',?,?)")
+          .run(today, Date.now());
         done = today;
         console.log('Encrypted EMS backup verified', today);
       })
@@ -241,4 +255,4 @@ function schedule() {
     await running;
   };
 }
-module.exports = { run, backup, restore, expired, schedule };
+module.exports = { run, backup, restore, expired, schedule, status };
