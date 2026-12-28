@@ -43,6 +43,7 @@ app.use('/api', (_req, res, next) => {
 });
 app.use(cookieParser());
 app.use(loadUser);
+app.use(require('./mcp/router'));
 // Raw-body endpoints (the signed Asana webhook) come before
 // the JSON parser so signatures can be verified on the exact bytes received.
 app.use('/api', require('./routes/hooks'));
