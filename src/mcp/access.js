@@ -184,7 +184,8 @@ function authenticate(req, res, next) {
       const challenge =
         `Bearer resource_metadata="${issuer}/.well-known/oauth-protected-resource/mcp", scope="${scope}", ` +
         'error="invalid_token", error_description="Authorize read-only EMS owner access"';
-      return res.json({
+      // Some MCP transports consume only the HTTP challenge and drop result metadata.
+      return res.status(401).set('WWW-Authenticate', challenge).json({
         jsonrpc, id,
         result: {
           isError: true,
