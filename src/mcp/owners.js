@@ -48,11 +48,12 @@ function authorize(req, res) {
     'Connect ' + q.provider + '?',
     `<p>Signed in as <strong>${escape(req.user.name)}</strong>. Continue only if you started this connection yourself in your own ${q.provider} account.</p>
     <p>For 30 days, ${q.provider} can read employee names, salary amounts, deductions, payment records, attendance, leave, tasks, client hours and invoiced amounts, including during background work.</p>
-    <p>It cannot change EMS records, approve requests or send payments. Disconnect at <a href="/mcp/connections" target="_blank" rel="noopener">AI connections</a>. Previously returned data may remain in your assistant.</p>
+    ${q.scope.split(' ').includes(access.approvalScope) ? '<p><strong>Additional access:</strong> approve existing pending leave and short-day requests when specifically directed by you. Normal EMS validation applies. It cannot change salaries, payroll, permissions or initiate payments.</p>' : '<p>It cannot change EMS records, approve requests or send payments.</p>'}
+    <p>Disconnect at <a href="/mcp/connections" target="_blank" rel="noopener">AI connections</a>. Previously returned data may remain in your assistant.</p>
     <form method="post" action="/mcp/approve">
     <input type="hidden" name="ticket" value="${ticket}">
     <label>Confirm your EMS password<input type="password" name="confirmPassword" autocomplete="current-password" required></label>
-    <button name="decision" value="allow">Allow read access</button>
+    <button name="decision" value="allow">${q.scope.split(' ').includes(access.approvalScope) ? 'Allow read and request approval access' : 'Allow read access'}</button>
     <button class="secondary" name="decision" value="deny" formnovalidate>Cancel</button></form>`,
   );
 }
@@ -90,7 +91,9 @@ function manage(req, res) {
     ${
       grants
         .map(
-          (g) => `<form method="post" action="/mcp/disconnect"><strong>${escape(g.provider)} · Read only</strong>
+          (
+            g,
+          ) => `<form method="post" action="/mcp/disconnect"><strong>${escape(g.provider)} · ${g.scope.split(' ').includes(access.approvalScope) ? 'Read and request approvals' : 'Read only'}</strong>
       <small>Connected ${date(g.created)} · Expires ${date(g.expires)}</small>
       <input type="hidden" name="id" value="${g.id}"><button class="secondary">Disconnect</button></form>`,
         )

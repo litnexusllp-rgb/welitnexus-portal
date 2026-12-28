@@ -57,21 +57,24 @@ function requests({ month }) {
   const { start, end } = monthRange(month);
   const rows = db
     .prepare(
-      `SELECT u.id,u.name,l.start_date,l.end_date,l.kind,l.status FROM leaves l JOIN users u ON u.id=l.user_id
+      `SELECT u.id,u.name,l.id request_id,l.start_date,l.end_date,l.kind,l.status FROM leaves l JOIN users u ON u.id=l.user_id
     WHERE l.status IN ('APPROVED','PENDING') AND l.start_date<=? AND l.end_date>=? AND u.role='EMPLOYEE'
     ORDER BY l.start_date,l.id LIMIT 201`,
     )
     .all(end, start);
   const short = db
     .prepare(
-      `SELECT u.id,u.name,s.date,s.minutes,s.status FROM short_day_requests s JOIN users u ON u.id=s.user_id
+      `SELECT u.id,u.name,s.id request_id,s.date,s.minutes,s.status,s.start_time,s.timezone,s.start_ts FROM short_day_requests s JOIN users u ON u.id=s.user_id
     WHERE s.status IN ('APPROVED','PENDING') AND s.date BETWEEN ? AND ? AND u.role='EMPLOYEE' ORDER BY s.date,s.id LIMIT 201`,
     )
     .all(start, end);
   return {
     month,
     leaves: rows.slice(0, 200),
-    short_days: short.slice(0, 200),
+    short_days: short.slice(0, 200).map(({ start_ts, ...r }) => ({
+      ...r,
+      approval_available: r.status === 'PENDING' && start_ts !== null && start_ts > now().toMillis(),
+    })),
     truncated: rows.length > 200 || short.length > 200,
   };
 }
