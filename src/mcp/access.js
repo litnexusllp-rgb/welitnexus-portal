@@ -175,6 +175,24 @@ function authenticate(req, res, next) {
   const raw = /^Bearer ([a-zA-Z0-9_-]{43})$/i.exec(req.get('Authorization') || '')?.[1];
   const grant = raw && lookup('access', hash(raw));
   if (!grant || !clients.has(grant.callback) || grant.access_until <= Date.now()) {
+    // ChatGPT uses the tool error to start OAuth linking, including after grant expiry.
+    const { method, jsonrpc, id } = req.body || {};
+    if (
+      req.method === 'POST' && req.is('application/json') && jsonrpc === '2.0' &&
+      method === 'tools/call' && (typeof id === 'string' || Number.isSafeInteger(id))
+    ) {
+      const challenge =
+        `Bearer resource_metadata="${issuer}/.well-known/oauth-protected-resource/mcp", scope="${scope}", ` +
+        'error="invalid_token", error_description="Authorize read-only EMS owner access"';
+      return res.json({
+        jsonrpc, id,
+        result: {
+          isError: true,
+          content: [{ type: 'text', text: 'Connect your EMS owner account to read this report.' }],
+          _meta: { 'mcp/www_authenticate': [challenge] },
+        },
+      });
+    }
     res.set(
       'WWW-Authenticate',
       `Bearer resource_metadata="${issuer}/.well-known/oauth-protected-resource/mcp", scope="${scope}"`,

@@ -201,3 +201,32 @@ test('refresh rotation, replay protection and grant revocation', async () => {
   await form('/mcp/revoke', { token: b.refresh_token, client_id: b.client_id });
   assert.equal((await rpc(b.access_token, 'ping')).status, 401);
 });
+
+test('hosts can discover schemas before consent, but reads return only an OAuth challenge', async () => {
+  const request = (method, params = {}, headers = {}) =>
+    json('/mcp', { jsonrpc: '2.0', id: 7, method, params }, headers);
+  for (const method of ['initialize', 'server/discover', 'ping', 'tools/list']) {
+    const response = await request(method);
+    assert.equal(response.status, 200);
+    const { result } = await response.json();
+    assert.ok(result);
+    if (method === 'tools/list') {
+      assert.ok(result.tools.some((tool) => tool.name === 'ems_daily_brief'));
+      for (const tool of result.tools)
+        assert.deepEqual(tool.securitySchemes, [{ type: 'oauth2', scopes: ['ems.read'] }]);
+    }
+  }
+  for (const headers of [{}, { Cookie: cookies(1) }, { Authorization: 'Bearer expired' }]) {
+    const response = await request('tools/call', { name: 'ems_daily_brief' }, headers);
+    const { result, id } = await response.json();
+    assert.equal(id, 7);
+    assert.equal(result.isError, true);
+    assert.equal(result.structuredContent, undefined);
+    assert.equal(result.content[0].text, 'Connect your EMS owner account to read this report.');
+    const [challenge] = result._meta['mcp/www_authenticate'];
+    assert.ok(challenge.includes(issuer + '/.well-known/oauth-protected-resource/mcp'));
+    assert.match(challenge, /error="invalid_token", error_description="/);
+  }
+  assert.equal((await request('tools/list', {}, { Origin: 'https://example.invalid' })).status, 403);
+  assert.equal((await request('unknown')).status, 401);
+});
