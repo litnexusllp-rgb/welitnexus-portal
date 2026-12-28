@@ -26,6 +26,13 @@ db.exec(`
  CREATE TABLE IF NOT EXISTS int_mcp_consumed(
   digest TEXT PRIMARY KEY, grant_id TEXT NOT NULL REFERENCES int_mcp_grants(id) ON DELETE CASCADE);
 `);
+// Public client ID, never a credential. Pin its callback and retain it across DCR cleanup.
+const chatPlugin = 'lit-nexus-ems-chatgpt-public-client-owner01';
+db.prepare('INSERT INTO int_mcp_clients(id,callback,created,used) VALUES(?,?,?,1) ON CONFLICT(id) DO NOTHING').run(
+  chatPlugin,
+  'https://chatgpt.com/connector_platform_oauth_redirect',
+  Date.now(),
+);
 function cleanup() {
   db.prepare('DELETE FROM int_mcp_grants WHERE expires<=?').run(Date.now());
   db.prepare(
