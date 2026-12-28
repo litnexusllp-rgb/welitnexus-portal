@@ -175,6 +175,29 @@ function authenticate(req, res, next) {
   const raw = /^Bearer ([a-zA-Z0-9_-]{43})$/i.exec(req.get('Authorization') || '')?.[1];
   const grant = raw && lookup('access', hash(raw));
   if (!grant || !clients.has(grant.callback) || grant.access_until <= Date.now()) {
+    // Record only classifications, never credentials, header values, request bodies or user IDs.
+    const auth = req.get('Authorization');
+    const reason = !auth
+      ? 'missing_authorization'
+      : !raw
+        ? 'invalid_bearer_format'
+        : !grant
+          ? 'unknown_or_inactive_grant'
+          : !clients.has(grant.callback)
+            ? 'invalid_callback'
+            : 'expired_access';
+    console.warn(
+      '[ems-mcp] denied',
+      JSON.stringify({
+        reason,
+        bearer: /^Bearer /i.test(auth || ''),
+        apiKey: !!req.get('X-API-Key'),
+        cookie: !!req.get('Cookie'),
+        origin: !!req.get('Origin'),
+        dailyBrief: req.body?.params?.name === 'ems_daily_brief',
+        signed: !!req.get('Signature'),
+      }),
+    );
     // ChatGPT uses the tool error to start OAuth linking, including after grant expiry.
     const { method, jsonrpc, id } = req.body || {};
     if (
