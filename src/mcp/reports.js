@@ -214,12 +214,14 @@ const definitions = [
     { month: monthField },
   ],
 ];
+const securitySchemes = [{ type: 'oauth2', scopes: ['ems.read'] }];
 const tools = definitions.map(([name, description, , properties = {}]) => ({
   name,
   description,
   inputSchema: { type: 'object', properties, additionalProperties: false },
   annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
-  securitySchemes: [{ type: 'oauth2', scopes: ['ems.read'] }],
+  securitySchemes,
+  _meta: { securitySchemes },
 }));
 function read(name, args) {
   const index = tools.findIndex((t) => t.name === name);
