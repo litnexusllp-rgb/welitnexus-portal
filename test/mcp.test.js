@@ -224,6 +224,8 @@ test('hosts can discover schemas before consent, but reads return only an OAuth 
     assert.equal(result.structuredContent, undefined);
     assert.equal(result.content[0].text, 'Connect your EMS owner account to read this report.');
     const [challenge] = result._meta['mcp/www_authenticate'];
+    assert.equal(response.status, 401);
+    assert.equal(response.headers.get('www-authenticate'), challenge);
     assert.ok(challenge.includes(issuer + '/.well-known/oauth-protected-resource/mcp'));
     assert.match(challenge, /error="invalid_token", error_description="/);
   }
