@@ -178,15 +178,20 @@ function authenticate(req, res, next) {
     // ChatGPT uses the tool error to start OAuth linking, including after grant expiry.
     const { method, jsonrpc, id } = req.body || {};
     if (
-      req.method === 'POST' && req.is('application/json') && jsonrpc === '2.0' &&
-      method === 'tools/call' && (typeof id === 'string' || Number.isSafeInteger(id))
+      req.method === 'POST' &&
+      req.is('application/json') &&
+      jsonrpc === '2.0' &&
+      method === 'tools/call' &&
+      (typeof id === 'string' || Number.isSafeInteger(id))
     ) {
       const challenge =
         `Bearer resource_metadata="${issuer}/.well-known/oauth-protected-resource/mcp", scope="${scope}", ` +
         'error="invalid_token", error_description="Authorize read-only EMS owner access"';
       // Some MCP transports consume only the HTTP challenge and drop result metadata.
-      return res.status(401).set('WWW-Authenticate', challenge).json({
-        jsonrpc, id,
+      res.status(401).set('WWW-Authenticate', challenge);
+      return res.json({
+        jsonrpc,
+        id,
         result: {
           isError: true,
           content: [{ type: 'text', text: 'Connect your EMS owner account to read this report.' }],
