@@ -58,10 +58,14 @@ test.after(async () => {
   db.close();
   rmSync(dir, { recursive: true, force: true });
 });
-async function start(callback, id) {
+async function register(callback) {
   const registration = await json('/mcp/register', { redirect_uris: [callback], token_endpoint_auth_method: 'none' });
   assert.equal(registration.status, 201);
   const { client_id } = await registration.json();
+  return client_id;
+}
+async function start(callback, id, provided) {
+  const client_id = provided ?? (await register(callback));
   const code_verifier = randomBytes(40).toString('base64url');
   const q = {
     client_id,
@@ -78,8 +82,8 @@ async function start(callback, id) {
   const ticket = (await (await fetch(url, { headers })).text()).match(/name="ticket" value="([^"]+)"/)?.[1];
   return { ticket, headers, q, url, code_verifier };
 }
-async function connect(callback, id) {
-  const { ticket, headers, q, code_verifier } = await start(callback, id);
+async function connect(callback, id, provided) {
+  const { ticket, headers, q, code_verifier } = await start(callback, id, provided);
   assert.ok(ticket);
   const consent = { ticket, decision: 'allow', confirmPassword: password };
   const approved = await form('/mcp/approve', consent, headers);
@@ -233,4 +237,37 @@ test('hosts can discover schemas before consent, but reads return only an OAuth 
   }
   assert.equal((await request('tools/list', {}, { Origin: 'https://example.invalid' })).status, 403);
   assert.equal((await request('unknown')).status, 401);
+});
+
+test('pre-registered ChatGPT public client requires owner consent and returns five reports before and after refresh', async () => {
+  const client_id = 'lit-nexus-ems-chatgpt-public-client-owner01';
+  assert.equal((await start(claude, 1, client_id)).ticket, undefined);
+  assert.equal((await start(chat, 3, client_id)).ticket, undefined);
+  assert.equal((await call(client_id, 'ems_daily_brief')).status, 401);
+  const grant = await connect(chat, 1, client_id);
+  const reports = {
+    ems_daily_brief: 'leave_today',
+    ems_attendance: 'employees',
+    ems_leave_calendar: 'leaves',
+    ems_punch_requests: 'pending',
+    ems_tasks: 'tasks',
+  };
+  async function check(token) {
+    for (const [name, field] of Object.entries(reports)) {
+      const response = await call(token, name);
+      assert.equal(response.status, 200, name);
+      const { result } = await response.json();
+      assert.ok(!result.isError && result.structuredContent.as_of, name);
+      assert.ok(Array.isArray(result.structuredContent[field]), name);
+    }
+  }
+  await check(grant.access_token);
+  const refresh = await form('/mcp/token', {
+    grant_type: 'refresh_token',
+    client_id,
+    refresh_token: grant.refresh_token,
+  });
+  assert.equal(refresh.status, 200);
+  assert.equal((await call(grant.access_token, 'ems_daily_brief')).status, 401);
+  await check((await refresh.json()).access_token);
 });
