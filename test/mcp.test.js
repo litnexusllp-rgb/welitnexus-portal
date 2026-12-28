@@ -212,8 +212,10 @@ test('hosts can discover schemas before consent, but reads return only an OAuth 
     assert.ok(result);
     if (method === 'tools/list') {
       assert.ok(result.tools.some((tool) => tool.name === 'ems_daily_brief'));
-      for (const tool of result.tools)
+      for (const tool of result.tools) {
         assert.deepEqual(tool.securitySchemes, [{ type: 'oauth2', scopes: ['ems.read'] }]);
+        assert.deepEqual(tool._meta.securitySchemes, tool.securitySchemes);
+      }
     }
   }
   for (const headers of [{}, { Cookie: cookies(1) }, { Authorization: 'Bearer expired' }]) {
