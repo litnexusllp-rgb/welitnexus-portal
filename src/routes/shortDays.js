@@ -255,51 +255,72 @@ router.post('/:id/cancel', require('../requestValidation').validateParams, (req,
     error(res, e);
   }
 });
+// Use the same validation for both the admin UI and scoped MCP requests.
+function decideShortDay({ id, actor, decision, note = '', expected }) {
+  const result = db
+    .transaction(() => {
+      const r = get(id);
+      if (!r) fail('Not found', 404);
+      if (
+        expected &&
+        (r.user_id !== expected.employee_id ||
+          r.date !== expected.date ||
+          r.start_time !== expected.start_time ||
+          r.minutes !== expected.minutes ||
+          r.timezone !== expected.timezone)
+      )
+        fail('Request details changed. Refresh the leave calendar.', 409);
+      if (r.status !== 'PENDING') fail('Already decided.', 409);
+      if (decision === 'APPROVED') {
+        if (r.start_ts <= now().toMillis())
+          fail(
+            'Short Day time must be approved before it starts. Reject this expired request and review any attendance discrepancy.',
+            409,
+          );
+        if (employmentStatus(user(r.user_id), r.date) || !scheduledDays(r.date, calendarFrom(db)))
+          fail('The employment dates or working calendar changed. Review this request.', 409);
+        checkDuration(r.user_id, r.date, r.minutes, r.id);
+        checkLeave(r.user_id, r.date);
+      }
+      db.prepare('UPDATE short_day_requests SET status=?,decided_by=?,decided_ts=?,admin_note=? WHERE id=?').run(
+        decision,
+        actor,
+        now().toMillis(),
+        note,
+        r.id,
+      );
+      if (decision === 'APPROVED') {
+        resolveLateExplanation(r.user_id, r.date, actor, 'SHORT_DAY');
+        syncBalance(r.user_id);
+      }
+      return get(r.id);
+    })
+    .immediate();
+  notify(result.user_id, {
+    type: 'LEAVE',
+    title: 'Short Day ' + decision.toLowerCase(),
+    body: `${result.date}, ${result.minutes} minutes: ${decision.toLowerCase()}.`,
+    link: 'employees',
+  });
+  return result;
+}
 router.post('/:id/decide', requireAdmin, require('../requestValidation').validateParams, (req, res) => {
   try {
     const decision = String(req.body.decision || '').toUpperCase();
     if (!['APPROVED', 'REJECTED'].includes(decision)) fail('Choose approve or reject.');
-    const result = db
-      .transaction(() => {
-        const r = get(Number(req.params.id));
-        if (!r) fail('Not found', 404);
-        if (r.status !== 'PENDING') fail('Already decided.', 409);
-        if (decision === 'APPROVED') {
-          if (r.start_ts <= now().toMillis())
-            fail(
-              'Short Day time must be approved before it starts. Reject this expired request and review any attendance discrepancy.',
-              409,
-            );
-          if (employmentStatus(user(r.user_id), r.date) || !scheduledDays(r.date, calendarFrom(db)))
-            fail('The employment dates or working calendar changed. Review this request.', 409);
-          checkDuration(r.user_id, r.date, r.minutes, r.id);
-          checkLeave(r.user_id, r.date);
-        }
-        db.prepare('UPDATE short_day_requests SET status=?,decided_by=?,decided_ts=?,admin_note=? WHERE id=?').run(
-          decision,
-          req.user.id,
-          now().toMillis(),
-          String(req.body.note || '')
-            .trim()
-            .slice(0, 300),
-          r.id,
-        );
-        if (decision === 'APPROVED') {
-          resolveLateExplanation(r.user_id, r.date, req.user.id, 'SHORT_DAY');
-          syncBalance(r.user_id);
-        }
-        return get(r.id);
-      })
-      .immediate();
-    notify(result.user_id, {
-      type: 'LEAVE',
-      title: 'Short Day ' + decision.toLowerCase(),
-      body: `${result.date}, ${result.minutes} minutes: ${decision.toLowerCase()}.`,
-      link: 'employees',
+    const result = decideShortDay({
+      id: Number(req.params.id),
+      actor: req.user.id,
+      decision,
+      note: String(req.body.note || '')
+        .trim()
+        .slice(0, 300),
     });
     res.json({ request: result });
   } catch (e) {
     error(res, e);
   }
 });
+router.decideShortDay = decideShortDay;
+
 module.exports = router;

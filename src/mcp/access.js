@@ -6,6 +6,17 @@ const { twoStepRequired } = require('../auth');
 const random = () => randomBytes(32).toString('base64url');
 const hash = (value) => createHash('sha256').update(value).digest('base64url');
 const scope = 'ems.read';
+const approvalScope = 'ems.leave.approve';
+const approvalsEnabled = () => process.env.EMS_MCP_APPROVALS_ENABLED === '1';
+const supportedScopes = () => (approvalsEnabled() ? [scope, approvalScope] : [scope]);
+function requestedScope(raw) {
+  if (raw === undefined) return scope;
+  if (typeof raw !== 'string') return null;
+  const requested = new Set(raw.split(/\s+/).filter(Boolean));
+  if ([...requested].some((s) => ![...supportedScopes(), 'offline_access'].includes(s))) return null;
+  if (requested.has(approvalScope)) return scope + ' ' + approvalScope;
+  return scope;
+}
 const issuer = 'https://portal.welitnexus.com';
 const resource = issuer + '/mcp';
 const clients = new Map([
@@ -21,11 +32,14 @@ db.exec(`
   id TEXT PRIMARY KEY, owner INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   version INTEGER NOT NULL, mfa INTEGER NOT NULL, client TEXT NOT NULL REFERENCES int_mcp_clients(id),
   audience TEXT NOT NULL, created INTEGER NOT NULL, expires INTEGER NOT NULL,
-  code TEXT UNIQUE, challenge TEXT, access TEXT UNIQUE, access_until INTEGER, refresh TEXT UNIQUE);
+  code TEXT UNIQUE, challenge TEXT, access TEXT UNIQUE, access_until INTEGER, refresh TEXT UNIQUE, scope TEXT NOT NULL DEFAULT 'ems.read');
  CREATE INDEX IF NOT EXISTS int_mcp_owner ON int_mcp_grants(owner);
  CREATE TABLE IF NOT EXISTS int_mcp_consumed(
   digest TEXT PRIMARY KEY, grant_id TEXT NOT NULL REFERENCES int_mcp_grants(id) ON DELETE CASCADE);
 `);
+// Existing grants remain read-only even after the server is upgraded.
+if (!db.pragma('table_info(int_mcp_grants)').some((c) => c.name === 'scope'))
+  db.exec("ALTER TABLE int_mcp_grants ADD COLUMN scope TEXT NOT NULL DEFAULT 'ems.read'");
 // Public client ID, never a credential. Pin its callback and retain it across DCR cleanup.
 const chatPlugin = 'lit-nexus-ems-chatgpt-public-client-owner01';
 db.prepare('INSERT INTO int_mcp_clients(id,callback,created,used) VALUES(?,?,?,1) ON CONFLICT(id) DO NOTHING').run(
@@ -59,10 +73,11 @@ function register(req, res) {
     token_endpoint_auth_method: 'none',
     response_types: ['code'],
     grant_types: ['authorization_code', 'refresh_token'],
-    scope,
+    scope: supportedScopes().join(' '),
   });
 }
 function validateRequest(q) {
+  const grantedScope = requestedScope(q.scope);
   const c = opaque(q.client_id) && db.prepare('SELECT * FROM int_mcp_clients WHERE id=?').get(q.client_id);
   if (
     !c ||
@@ -75,8 +90,7 @@ function validateRequest(q) {
     typeof q.state !== 'string' ||
     !q.state ||
     q.state.length > 4096 ||
-    (q.scope !== undefined &&
-      (typeof q.scope !== 'string' || q.scope.split(' ').some((s) => ![scope, 'offline_access', ''].includes(s))))
+    !grantedScope
   )
     return null;
   return {
@@ -85,6 +99,7 @@ function validateRequest(q) {
     callback: c.callback,
     challenge: q.code_challenge,
     state: q.state,
+    scope: grantedScope,
   };
 }
 function consent(req, request) {
@@ -94,8 +109,8 @@ function consent(req, request) {
       const code = random(),
         t = Date.now();
       db.prepare(
-        `INSERT INTO int_mcp_grants(id,owner,version,mfa,client,audience,created,expires,code,challenge)
-      VALUES(?,?,?,?,?,?,?,?,?,?)`,
+        `INSERT INTO int_mcp_grants(id,owner,version,mfa,client,audience,created,expires,code,challenge,scope)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
       ).run(
         random(),
         req.user.id,
@@ -107,8 +122,9 @@ function consent(req, request) {
         t + 120000,
         hash(code),
         request.challenge,
+        request.scope,
       );
-      audit(req, 'mcp.consent', request.provider);
+      audit(req, 'mcp.consent', request.provider, { scope: request.scope });
       return code;
     })
     .immediate();
@@ -143,6 +159,8 @@ function token(req, res) {
         return null;
       }
       if (g.client !== b.client_id || !clients.has(g.callback)) return null;
+      // Never elevate scopes via refresh. Do not silently accept an escalated token request.
+      if (b.scope !== undefined && requestedScope(b.scope) !== g.scope) return null;
       if (initial) {
         if (
           g.callback !== b.redirect_uri ||
@@ -172,7 +190,7 @@ function token(req, res) {
         refresh_token: refresh,
         expires_in: Math.min(3600, Math.floor((expires - t) / 1000)),
         token_type: 'Bearer',
-        scope,
+        scope: g.scope,
       };
     })
     .immediate();
@@ -214,9 +232,12 @@ function authenticate(req, res, next) {
       method === 'tools/call' &&
       (typeof id === 'string' || Number.isSafeInteger(id))
     ) {
+      const forApproval =
+        approvalsEnabled() && ['ems_approve_leave', 'ems_approve_short_day'].includes(req.body?.params?.name);
+      const accessScope = forApproval ? scope + ' ' + approvalScope : scope;
       const challenge =
-        `Bearer resource_metadata="${issuer}/.well-known/oauth-protected-resource/mcp", scope="${scope}", ` +
-        'error="invalid_token", error_description="Authorize read-only EMS owner access"';
+        `Bearer resource_metadata="${issuer}/.well-known/oauth-protected-resource/mcp", scope="${accessScope}", ` +
+        `error="invalid_token", error_description="Authorize EMS owner ${forApproval ? 'request approval' : 'read-only'} access"`;
       // Some MCP transports consume only the HTTP challenge and drop result metadata.
       res.status(401).set('WWW-Authenticate', challenge);
       return res.json({
@@ -224,7 +245,14 @@ function authenticate(req, res, next) {
         id,
         result: {
           isError: true,
-          content: [{ type: 'text', text: 'Connect your EMS owner account to read this report.' }],
+          content: [
+            {
+              type: 'text',
+              text: forApproval
+                ? 'Connect your EMS owner account and explicitly authorize request approval access.'
+                : 'Connect your EMS owner account to read this report.',
+            },
+          ],
           _meta: { 'mcp/www_authenticate': [challenge] },
         },
       });
@@ -235,7 +263,7 @@ function authenticate(req, res, next) {
     );
     return res.status(401).json({ error: 'invalid_token' });
   }
-  req.mcp = { owner: grant.owner, provider: clients.get(grant.callback) };
+  req.mcp = { owner: grant.owner, provider: clients.get(grant.callback), scope: grant.scope };
   next();
 }
 function revoke(req, res) {
@@ -252,7 +280,7 @@ function revoke(req, res) {
 function connections(req) {
   return db
     .prepare(
-      `SELECT g.id,c.callback,g.created,g.expires FROM int_mcp_grants g
+      `SELECT g.id,c.callback,g.created,g.expires,g.scope FROM int_mcp_grants g
     JOIN int_mcp_clients c ON c.id=g.client WHERE g.owner=? AND g.version=? AND g.expires>? AND g.mfa>=?
     ORDER BY g.created DESC`,
     )
@@ -282,4 +310,7 @@ module.exports = {
   issuer,
   resource,
   scope,
+  approvalScope,
+  approvalsEnabled,
+  supportedScopes,
 };

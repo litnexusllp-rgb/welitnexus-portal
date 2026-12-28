@@ -662,38 +662,49 @@ router.get('/for/:userId', require('../requestValidation').validateParams, requi
 });
 
 // ADMIN: approve / reject. Deducts balance on approval.
-router.post('/:id/decide', require('../requestValidation').validateParams, requireAdmin, (req, res) => {
-  const decision = String(req.body.decision || '').toUpperCase();
-  const note = String(req.body.note || '').slice(0, 300);
-  if (!['APPROVED', 'REJECTED'].includes(decision)) {
-    return res.status(400).json({ error: 'decision must be APPROVED or REJECTED' });
-  }
+// Shared decision workflow for the admin console and explicitly scoped MCP approvals.
+function decideLeave({ id, actor, decision, note = '', expected }) {
   let leave;
-  try {
-    db.transaction(() => {
-      leave = getLeave.get(Number(req.params.id));
-      if (!leave) throw Object.assign(new Error('Not found'), { status: 404 });
-      if (leave.status !== 'PENDING') throw Object.assign(new Error('Already decided'), { status: 409 });
-      if (decision === 'APPROVED') {
-        checkShortDays(leave.user_id, leave);
-        // Revalidate legacy/auto-flagged requests and available category credit.
-        normalizeLeave(leave, { allowPast: true, requireReason: false });
-        assertAvailable(leave.user_id, leave, leave.id);
-      }
-      setStatus.run(decision, req.user.id, now().toMillis(), note, leave.id);
-      syncBalance(leave.user_id);
-    }).immediate();
-  } catch (e) {
-    return fail(res, e);
-  }
-  // Let the employee know their request was decided.
+  db.transaction(() => {
+    leave = getLeave.get(id);
+    if (!leave) throw Object.assign(new Error('Not found'), { status: 404 });
+    if (
+      expected &&
+      (leave.user_id !== expected.employee_id ||
+        leave.start_date !== expected.start_date ||
+        leave.end_date !== expected.end_date ||
+        leave.kind !== expected.kind)
+    )
+      throw Object.assign(new Error('Request details changed. Refresh the leave calendar.'), { status: 409 });
+    if (leave.status !== 'PENDING') throw Object.assign(new Error('Already decided'), { status: 409 });
+    if (decision === 'APPROVED') {
+      checkShortDays(leave.user_id, leave);
+      normalizeLeave(leave, { allowPast: true, requireReason: false });
+      assertAvailable(leave.user_id, leave, leave.id);
+    }
+    setStatus.run(decision, actor, now().toMillis(), note, leave.id);
+    syncBalance(leave.user_id);
+  }).immediate();
   notify(leave.user_id, {
     type: 'LEAVE',
     title: decision === 'APPROVED' ? 'Leave approved' : 'Leave rejected',
     body: `Your ${CATEGORIES[leave.category]} from ${leave.start_date}${leave.end_date !== leave.start_date ? ' to ' + leave.end_date : ''} was ${decision.toLowerCase()}. ${describeLeave(leave).paid_days} paid, ${describeLeave(leave).unpaid_days} unpaid day(s)${note ? ` — ${note}` : ''}.`,
     link: 'leaves',
   });
-  res.json({ leave: presentLeave(getLeave.get(leave.id)), balances: syncBalance(leave.user_id) });
+  return { leave: presentLeave(getLeave.get(leave.id)), balances: syncBalance(leave.user_id) };
+}
+router.post('/:id/decide', require('../requestValidation').validateParams, requireAdmin, (req, res) => {
+  const decision = String(req.body.decision || '').toUpperCase();
+  const note = String(req.body.note || '').slice(0, 300);
+  if (!['APPROVED', 'REJECTED'].includes(decision)) {
+    return res.status(400).json({ error: 'decision must be APPROVED or REJECTED' });
+  }
+  try {
+    res.json(decideLeave({ id: Number(req.params.id), actor: req.user.id, decision, note }));
+  } catch (e) {
+    return fail(res, e);
+  }
 });
+router.decideLeave = decideLeave;
 
 module.exports = router;
